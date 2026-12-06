@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UCGYGA - Profe Rig por Materia</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: rgb(15, 23, 42);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <script>
+    /**
+     * ============================================================================
+     * RIG OFICIAL UCGYGA: PROFE ESCOLAR DINÁMICO POR CLASE / MATERIA
+     * Cambia automáticamente de docente y accesorios según `clase` (o `class`):
+     *   - 'matematicas' : Profesor de Matemáticas (lentes, chaleco/camisa, escuadra)
+     *   - 'espanol'     : Profesor de Español / Literatura (saco tweed, libro/pluma)
+     *   - 'ingles'      : Profesora de Inglés (cabello recogido, cárdigan/blazer, libreta/café)
+     *   - 'historia'    : Profesor de Historia / Cívica (bigote/barba, carpeta/puntero)
+     *   - 'ciencias'    : Profesor / Profesora de Ciencias (bata blanca, matraz/lupa)
+     *   - 'libre'       : Prefecto / Maestro de Hora Libre (silbato/cronómetro)
+     *
+     * API:
+     *   ProfeRig.setClase('ingles');
+     *   ProfeRig.draw(ctx, { x, y, scale, flipX, anim, time, expression, clase })
+     *   Animaciones: 'idle' | 'walk' | 'talk' | 'point' | 'slam' | 'angry'
+     *   Expresiones: 'neutral' | 'strict' | 'happy' | 'angry' | 'shock'
+     * ============================================================================
+     */
+    const ProfeRig = {
+      currentClase: 'matematicas',
+
+      profiles: {
+        matematicas: {
+          id: 'matematicas',
+          isFemale: false,
+          heightScale: 1.08,
+          skin: 'rgb(245, 206, 173)',
+          skinShadow: 'rgb(217, 173, 138)',
+          hair: 'rgb(55, 65, 81)',
+          hairHighlight: 'rgb(107, 114, 128)',
+          hairStyle: 'receding',
+          shirtMain: 'rgb(248, 250, 252)',
+          shirtDark: 'rgb(203, 213, 225)',
+          jacketMain: 'rgb(30, 58, 138)',
+          jacketDark: 'rgb(23, 37, 84)',
+          tieColor: 'rgb(220, 38, 38)',
+          pantsMain: 'rgb(30, 41, 59)',
+          pantsDark: 'rgb(15, 23, 42)',
+          shoesMain: 'rgb(17, 24, 39)',
+          glasses: 'square',
+          facialHair: 'none',
+          propType: 'ruler',
+          accentColor: 'rgb(59, 130, 246)'
+        },
+
+        espanol: {
+          id: 'espanol',
+          isFemale: false,
+          heightScale: 1.06,
+          skin: 'rgb(236, 193, 158)',
+          skinShadow: 'rgb(205, 160, 125)',
+          hair: 'rgb(42, 27, 18)',
+          hairHighlight: 'rgb(82, 54, 37)',
+          hairStyle: 'wavy',
+          shirtMain: 'rgb(254, 249, 195)',
+          shirtDark: 'rgb(234, 179, 8)',
+          jacketMain: 'rgb(120, 53, 15)',
+          jacketDark: 'rgb(69, 26, 3)',
+          tieColor: 'rgb(180, 83, 9)',
+          pantsMain: 'rgb(68, 64, 60)',
+          pantsDark: 'rgb(41, 37, 36)',
+          shoesMain: 'rgb(69, 26, 3)',
+          glasses: 'round',
+          facialHair: 'mustache',
+          propType: 'book',
+          accentColor: 'rgb(217, 119, 6)'
+        },
+
+        ingles: {
+          id: 'ingles',
+          isFemale: true,
+          heightScale: 1.02,
+          skin: 'rgb(255, 226, 204)',
+          skinShadow: 'rgb(233, 194, 166)',
+          hair: 'rgb(146, 64, 14)',
+          hairHighlight: 'rgb(217, 119, 6)',
+          hairStyle: 'bun',
+          shirtMain: 'rgb(255, 255, 255)',
+          shirtDark: 'rgb(226, 232, 240)',
+          jacketMain: 'rgb(190, 24, 93)',
+          jacketDark: 'rgb(131, 24, 67)',
+          tieColor: 'rgb(250, 204, 21)',
+          pantsMain: 'rgb(30, 41, 59)',
+          pantsDark: 'rgb(15, 23, 42)',
+          shoesMain: 'rgb(153, 27, 27)',
+          glasses: 'cateye',
+          facialHair: 'none',
+          propType: 'mug',
+          accentColor: 'rgb(236, 72, 153)'
+        },
+
+        historia: {
+          id: 'historia',
+          isFemale: false,
+          heightScale: 1.07,
+          skin: 'rgb(214, 161, 122)',
+          skinShadow: 'rgb(181, 129, 92)',
+          hair: 'rgb(31, 41, 55)',
+          hairHighlight: 'rgb(75, 85, 99)',
+          hairStyle: 'sidepart',
+          shirtMain: 'rgb(226, 232, 240)',
+          shirtDark: 'rgb(148, 163, 184)',
+          jacketMain: 'rgb(21, 128, 61)',
+          jacketDark: 'rgb(20, 83, 45)',
+          tieColor: 'rgb(220, 38, 38)',
+          pantsMain: 'rgb(51, 65, 85)',
+          pantsDark: 'rgb(30, 41, 59)',
+          shoesMain: 'rgb(30, 27, 24)',
+          glasses: 'none',
+          facialHair: 'beard',
+          propType: 'folder',
+          accentColor: 'rgb(22, 163, 74)'
+        },
+
+        ciencias: {
+          id: 'ciencias',
+          isFemale: false,
+          heightScale: 1.05,
+          skin: 'rgb(248, 214, 186)',
+          skinShadow: 'rgb(220, 180, 148)',
+          hair: 'rgb(15, 118, 110)',
+          hairHighlight: 'rgb(45, 212, 191)',
+          hairStyle: 'spikyNeat',
+          shirtMain: 'rgb(13, 148, 136)',
+          shirtDark: 'rgb(17, 94, 89)',
+          jacketMain: 'rgb(248, 250, 252)',
+          jacketDark: 'rgb(203, 213, 225)',
+          tieColor: 'rgb(16, 185, 129)',
+          pantsMain: 'rgb(30, 41, 59)',
+          pantsDark: 'rgb(15, 23, 42)',
+          shoesMain: 'rgb(15, 23, 42)',
+          glasses: 'round',
+          facialHair: 'none',
+          propType: 'flask',
+          accentColor: 'rgb(16, 185, 129)'
+        },
+
+        libre: {
+          id: 'libre',
+          isFemale: false,
+          heightScale: 1.1,
+          skin: 'rgb(204, 148, 108)',
+          skinShadow: 'rgb(171, 117, 79)',
+          hair: 'rgb(17, 24, 39)',
+          hairHighlight: 'rgb(55, 65, 81)',
+          hairStyle: 'buzz',
+          shirtMain: 'rgb(234, 179, 8)',
+          shirtDark: 'rgb(161, 98, 7)',
+          jacketMain: 'rgb(30, 41, 59)',
+          jacketDark: 'rgb(15, 23, 42)',
+          tieColor: 'rgb(220, 38, 38)',
+          pantsMain: 'rgb(71, 85, 105)',
+          pantsDark: 'rgb(51, 65, 85)',
+          shoesMain: 'rgb(248, 250, 252)',
+          glasses: 'none',
+          facialHair: 'mustache',
+          propType: 'whistle',
+          accentColor: 'rgb(250, 204, 21)'
+        }
+      },
+
+      outline: 'rgb(9, 13, 22)',
+
+      normalizeClase(raw) {
+        if (!raw) return this.currentClase;
+        const clean = String(raw)
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .trim();
+
+        const aliases = {
+          mate: 'matematicas',
+          matematicas: 'matematicas',
+          math: 'matematicas',
+          esp: 'espanol',
+          espanol: 'espanol',
+          lectura: 'espanol',
+          ing: 'ingles',
+          ingles: 'ingles',
+          english: 'ingles',
+          hist: 'historia',
+          historia: 'historia',
+          civica: 'historia',
+          cien: 'ciencias',
+          ciencias: 'ciencias',
+          quimica: 'ciencias',
+          biologia: 'ciencias',
+          fisica: 'ciencias',
+          libre: 'libre',
+          receso: 'libre',
+          prefecto: 'libre'
+        };
+        return aliases[clean] || 'matematicas';
+      },
+
+      setClase(nombreClase) {
+        this.currentClase = this.normalizeClase(nombreClase);
+        return this.currentClase;
+      },
+
+      getProfile(claseOverride = null) {
+        const key = claseOverride ? this.normalizeClase(claseOverride) : this.currentClase;
+        return this.profiles[key] || this.profiles.matematicas;
+      },
+
+      limb(ctx, x1, y1, x2, y2, r1, r2, fill, stroke = true) {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const perp = angle + Math.PI / 2;
+        ctx.beginPath();
+        ctx.arc(x1, y1, r1, perp, perp + Math.PI);
+        ctx.arc(x2, y2, r2, perp + Math.PI, perp);
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        if (stroke) {
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = this.outline;
+          ctx.stroke();
+        }
+      },
+
+      draw(ctx, opts = {}) {
+        const {
+          x = 0,
+          y = 0,
+          scale = 1,
+          flipX = false,
+          anim = 'idle',
+          time = 0,
+          expression = null,
+          clase = null
+        } = opts;
+
+        // Soporta también el parámetro `class` si alguien lo pasa por objeto
+        const rawClase = clase || opts.class || null;
+        const prof = this.getProfile(rawClase);
+        if (rawClase) this.currentClase = prof.id;
+
+        const expr = expression || (
+          anim === 'angry' || anim === 'slam' ? 'angry' :
+          anim === 'point' || anim === 'talk' ? 'strict' : 'neutral'
+        );
+
+        let bodyY = 0;
+        let bodyTilt = 0;
+        let headTilt = 0;
+        let lLegAngle = 0;
+        let rLegAngle = 0;
+        let lKnee = 0;
+        let rKnee = 0;
+        let lArmAngle = 0.16;
+        let rArmAngle = -0.18;
+        let lElbow = -0.25;
+        let rElbow = -0.35;
+        let shakeX = 0;
+        let shakeY = 0;
+
+        if (anim === 'idle') {
+          const b = Math.sin(time * 2.8);
+          bodyY = b * 2.0;
+          bodyTilt = Math.sin(time * 1.4) * 0.02;
+          headTilt = -b * 0.025;
+          lArmAngle = 0.14 + b * 0.03;
+          rArmAngle = -0.22 - b * 0.04;
+          lElbow = -0.25;
+          rElbow = -0.45;
+        } else if (anim === 'walk') {
+          const w = time * 5.6;
+          bodyY = Math.abs(Math.sin(w)) * -3.5;
+          bodyTilt = 0.06;
+          headTilt = -0.03;
+          lLegAngle = Math.sin(w) * 0.45;
+          rLegAngle = -Math.sin(w) * 0.45;
+          lKnee = Math.max(0, -Math.sin(w)) * 0.52;
+          rKnee = Math.max(0, Math.sin(w)) * 0.52;
+          lArmAngle = -Math.sin(w) * 0.4;
+          rArmAngle = Math.sin(w) * 0.45 - 0.15;
+          lElbow = -0.3;
+          rElbow = -0.45;
+        } else if (anim === 'talk') {
+          const tWave = Math.sin(time * 6.5);
+          bodyY = Math.abs(Math.sin(time * 3.2)) * -2.2;
+          bodyTilt = 0.04;
+          headTilt = tWave * 0.06;
+          lLegAngle = -0.08;
+          rLegAngle = 0.08;
+          lArmAngle = 0.25 + tWave * 0.12;
+          rArmAngle = -0.85 + tWave * 0.35;
+          lElbow = -0.45;
+          rElbow = -0.65 + tWave * 0.2;
+        } else if (anim === 'point') {
+          const pWave = Math.sin(time * 4.5);
+          bodyY = -1.5;
+          bodyTilt = 0.08;
+          headTilt = -0.05;
+          lLegAngle = -0.14;
+          rLegAngle = 0.14;
+          lArmAngle = 0.3;
+          rArmAngle = -1.32 + pWave * 0.08;
+          lElbow = -0.4;
+          rElbow = -0.12;
+        } else if (anim === 'slam') {
+          const slamCycle = (time * 2.2) % 1;
+          if (slamCycle < 0.55) {
+            const up = slamCycle / 0.55;
+            bodyY = -8 * up;
+            bodyTilt = -0.15 * up;
+            rArmAngle = -0.6 - up * 1.4;
+            rElbow = -0.5;
+          } else {
+            const down = (slamCycle - 0.55) / 0.45;
+            bodyY = 6 * down;
+            bodyTilt = 0.26 * down;
+            rArmAngle = -1.35;
+            rElbow = -0.15;
+            if (down > 0.65) {
+              shakeX = Math.sin(time * 65) * 2.5;
+              shakeY = Math.cos(time * 55) * 1.5;
+            }
+          }
+        } else if (anim === 'angry') {
+          shakeX = Math.sin(time * 58) * 1.8;
+          bodyY = 2 + Math.sin(time * 18) * 1.5;
+          bodyTilt = 0.12;
+          headTilt = -0.12;
+          lLegAngle = -0.22;
+          rLegAngle = 0.22;
+          lArmAngle = 0.45;
+          rArmAngle = -1.15 + Math.sin(time * 12) * 0.25;
+          lElbow = -0.95;
+          rElbow = -0.35;
+        }
+
+        const s = scale * prof.heightScale;
+
+        ctx.save();
+        ctx.translate(x + shakeX, y + shakeY);
+        ctx.scale(flipX ? -s : s, s);
+
+        // Sombra en el piso
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 29, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Esqueleto articulado del docente
+        ctx.translate(0, -72 + bodyY);
+        ctx.rotate(bodyTilt);
+
+        this.drawArm(ctx, prof, -10.5, -38, lArmAngle, lElbow, true, null);
+        this.drawLeg(ctx, prof, -8, 2, lLegAngle, lKnee, true);
+        this.drawLeg(ctx, prof, 8, 2, rLegAngle, rKnee, false);
+        this.drawTorso(ctx, prof);
+
+        ctx.save();
+        ctx.translate(0, -46);
+        ctx.rotate(headTilt);
+        this.drawHead(ctx, prof, expr, time);
+        ctx.restore();
+
+        this.drawArm(ctx, prof, 11.5, -38, rArmAngle, rElbow, false, prof.propType);
+
+        ctx.restore();
+      },
+
+      drawLeg(ctx, prof, hipX, hipY, hipAngle, kneeAngle, isBack) {
+        const pantsFill = isBack ? prof.pantsDark : prof.pantsMain;
+
+        ctx.save();
+        ctx.translate(hipX, hipY);
+        ctx.rotate(hipAngle);
+
+        this.limb(ctx, 0, 0, 0, 32, 8.8, 7.2, pantsFill);
+
+        ctx.translate(0, 32);
+        ctx.rotate(kneeAngle);
+
+        this.limb(ctx, 0, 0, 0, 30, 7.2, 6.2, pantsFill);
+
+        // Zapato escolar formal
+        ctx.translate(0, 30);
+        ctx.fillStyle = prof.shoesMain;
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-7, -2);
+        ctx.lineTo(15, 1);
+        ctx.quadraticCurveTo(19, 5, 17, 9);
+        ctx.lineTo(-8, 9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      },
+
+      drawArm(ctx, prof, shX, shY, shAngle, elbowAngle, isBack, propType) {
+        const skinFill = isBack ? prof.skinShadow : prof.skin;
+        const sleeveFill = isBack ? prof.jacketDark : prof.jacketMain;
+
+        ctx.save();
+        ctx.translate(shX, shY);
+        ctx.rotate(shAngle);
+
+        this.limb(ctx, 0, 0, 0, 21, 6.4, 5.6, skinFill);
+        this.limb(ctx, 0, -1, 0, 14, 8.2, 7.6, sleeveFill);
+
+        ctx.translate(0, 21);
+        ctx.rotate(elbowAngle);
+        this.limb(ctx, 0, 0, 0, 20, 5.5, 4.6, skinFill);
+
+        ctx.translate(0, 21);
+        ctx.fillStyle = skinFill;
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 2, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Accesorio característico de la materia en la mano derecha
+        if (!isBack && propType) {
+          this.drawProp(ctx, prof, propType);
+        }
+
+        ctx.restore();
+      },
+
+      drawProp(ctx, prof, propType) {
+        ctx.save();
+        ctx.translate(4, 2);
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+
+        if (propType === 'ruler') {
+          // Regla / escuadra de matemáticas
+          ctx.rotate(-0.4);
+          ctx.fillStyle = 'rgb(125, 211, 252)';
+          ctx.fillRect(-3, -38, 8, 42);
+          ctx.strokeRect(-3, -38, 8, 42);
+          ctx.strokeStyle = 'rgb(15, 23, 42)';
+          for (let y = -32; y <= -4; y += 7) {
+            ctx.beginPath();
+            ctx.moveTo(-3, y);
+            ctx.lineTo(1, y);
+            ctx.stroke();
+          }
+        } else if (propType === 'book') {
+          // Libro de literatura / español
+          ctx.fillStyle = 'rgb(180, 83, 9)';
+          ctx.fillRect(-4, -18, 22, 26);
+          ctx.strokeRect(-4, -18, 22, 26);
+          ctx.fillStyle = 'rgb(255, 255, 255)';
+          ctx.fillRect(-1, -15, 17, 20);
+          ctx.strokeRect(-1, -15, 17, 20);
+        } else if (propType === 'mug') {
+          // Taza de café de la maestra de inglés
+          ctx.fillStyle = 'rgb(255, 255, 255)';
+          ctx.fillRect(-4, -12, 13, 14);
+          ctx.strokeRect(-4, -12, 13, 14);
+          ctx.fillStyle = 'rgb(236, 72, 153)';
+          ctx.fillRect(-4, -9, 13, 4);
+        } else if (propType === 'folder') {
+          // Carpeta de historia
+          ctx.fillStyle = 'rgb(234, 179, 8)';
+          ctx.fillRect(-5, -16, 20, 24);
+          ctx.strokeRect(-5, -16, 20, 24);
+        } else if (propType === 'flask') {
+          // Matraz de ciencias con líquido verde
+          ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+          ctx.beginPath();
+          ctx.moveTo(2, -16);
+          ctx.lineTo(8, -16);
+          ctx.lineTo(16, 4);
+          ctx.lineTo(-6, 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = 'rgb(16, 185, 129)';
+          ctx.beginPath();
+          ctx.moveTo(-2, -3);
+          ctx.lineTo(12, -3);
+          ctx.lineTo(16, 4);
+          ctx.lineTo(-6, 4);
+          ctx.closePath();
+          ctx.fill();
+        } else if (propType === 'whistle') {
+          // Silbato plateado de hora libre / prefectura
+          ctx.strokeStyle = 'rgb(220, 38, 38)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(6, -18);
+          ctx.stroke();
+          ctx.fillStyle = 'rgb(226, 232, 240)';
+          ctx.strokeStyle = this.outline;
+          ctx.beginPath();
+          ctx.arc(7, -21, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      },
+
+      drawTorso(ctx, prof) {
+        ctx.save();
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.3;
+
+        // Camisa interior
+        ctx.fillStyle = prof.shirtMain;
+        ctx.beginPath();
+        ctx.moveTo(-14, -44);
+        ctx.lineTo(14, -44);
+        ctx.lineTo(12, 4);
+        ctx.lineTo(-12, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Corbata (si no es mujer ni ciencias bata)
+        if (!prof.isFemale && prof.id !== 'ciencias') {
+          ctx.fillStyle = prof.tieColor;
+          ctx.beginPath();
+          ctx.moveTo(-2.5, -42);
+          ctx.lineTo(2.5, -42);
+          ctx.lineTo(4.5, -14);
+          ctx.lineTo(0, -8);
+          ctx.lineTo(-4.5, -14);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Saco / cárdigan / bata lateral
+        ctx.fillStyle = prof.jacketMain;
+        ctx.beginPath();
+        ctx.moveTo(-15, -44);
+        ctx.lineTo(-5, -44);
+        ctx.lineTo(-7, 4);
+        ctx.lineTo(-14, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(5, -44);
+        ctx.lineTo(15, -44);
+        ctx.lineTo(14, 4);
+        ctx.lineTo(7, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Gafete institucional escolar
+        ctx.fillStyle = 'rgb(255, 255, 255)';
+        ctx.fillRect(6.5, -26, 6.5, 8);
+        ctx.strokeRect(6.5, -26, 6.5, 8);
+
+        ctx.restore();
+      },
+
+      drawHead(ctx, prof, expr, time) {
+        // Cuello
+        ctx.fillStyle = prof.skinShadow;
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(-5, -6, 10, 9);
+        ctx.strokeRect(-5, -6, 10, 9);
+
+        // Chongo si es la profesora de inglés
+        if (prof.hairStyle === 'bun') {
+          ctx.fillStyle = prof.hair;
+          ctx.beginPath();
+          ctx.arc(-11, -38, 7.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Rostro
+        ctx.fillStyle = prof.skin;
+        ctx.beginPath();
+        ctx.moveTo(-16, -29);
+        ctx.lineTo(16, -29);
+        ctx.lineTo(15, -13);
+        ctx.quadraticCurveTo(8, -2, 1, -1.5);
+        ctx.quadraticCurveTo(-9, -2, -15, -13);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Oreja
+        ctx.beginPath();
+        ctx.arc(-16, -17, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        const blink = Math.sin(time * 1.4) > 0.985 && expr !== 'angry';
+        this.drawEyes(ctx, prof, expr, blink);
+        this.drawFacialHair(ctx, prof);
+        this.drawMouth(ctx, prof, expr, time);
+        this.drawHair(ctx, prof);
+      },
+
+      drawHair(ctx, prof) {
+        ctx.fillStyle = prof.hair;
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+
+        ctx.beginPath();
+        if (prof.hairStyle === 'bun') {
+          ctx.moveTo(-17, -18);
+          ctx.quadraticCurveTo(-19, -36, -6, -40);
+          ctx.quadraticCurveTo(10, -42, 17, -30);
+          ctx.quadraticCurveTo(19, -20, 13, -18);
+          ctx.lineTo(7, -24);
+          ctx.lineTo(-2, -21);
+          ctx.lineTo(-11, -24);
+        } else if (prof.hairStyle === 'buzz') {
+          ctx.moveTo(-16.5, -20);
+          ctx.quadraticCurveTo(-16, -35, 0, -35);
+          ctx.quadraticCurveTo(16, -35, 16.5, -20);
+          ctx.lineTo(13, -25);
+          ctx.lineTo(-13, -25);
+        } else {
+          ctx.moveTo(-17, -18);
+          ctx.quadraticCurveTo(-20, -33, -8, -41);
+          ctx.quadraticCurveTo(5, -45, 17, -34);
+          ctx.quadraticCurveTo(20, -23, 14, -19);
+          ctx.lineTo(9, -25);
+          ctx.lineTo(2, -21);
+          ctx.lineTo(-6, -25);
+          ctx.lineTo(-12, -20);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = prof.hairHighlight;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-8, -33);
+        ctx.quadraticCurveTo(0, -36, 8, -32);
+        ctx.stroke();
+      },
+
+      drawFacialHair(ctx, prof) {
+        if (prof.facialHair === 'none') return;
+        ctx.save();
+        ctx.fillStyle = prof.hair;
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 1.6;
+
+        if (prof.facialHair === 'mustache') {
+          ctx.beginPath();
+          ctx.moveTo(-2, -9.5);
+          ctx.quadraticCurveTo(3.5, -12, 9, -9.5);
+          ctx.quadraticCurveTo(4, -8, 3.5, -9.5);
+          ctx.quadraticCurveTo(2, -8, -2, -9.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else if (prof.facialHair === 'beard') {
+          ctx.beginPath();
+          ctx.moveTo(-14, -12);
+          ctx.quadraticCurveTo(-8, -1, 1, -1);
+          ctx.quadraticCurveTo(10, -1, 14, -10);
+          ctx.lineTo(11, -8);
+          ctx.quadraticCurveTo(1, -4, -11, -9);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      },
+
+      drawEyes(ctx, prof, expr, blink) {
+        const eyePositions = [-3, 9];
+
+        eyePositions.forEach((ex, idx) => {
+          ctx.save();
+          ctx.translate(ex, -16);
+
+          if (blink) {
+            ctx.strokeStyle = this.outline;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(-4, 0);
+            ctx.lineTo(4, 0);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = 'rgb(255, 255, 255)';
+            ctx.strokeStyle = this.outline;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 4.0, expr === 'shock' ? 5.0 : 4.2, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = 'rgb(15, 23, 42)';
+            ctx.beginPath();
+            ctx.arc(0.8, 0.2, 2.0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = 'rgb(255, 255, 255)';
+            ctx.beginPath();
+            ctx.arc(0.2, -0.8, 0.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Cejas
+          ctx.strokeStyle = this.outline;
+          ctx.lineWidth = 2.3;
+          ctx.beginPath();
+          if (expr === 'angry' || expr === 'strict') {
+            const tilt = idx === 0 ? 2.4 : -2.4;
+            ctx.moveTo(-4.5, -5.5 - tilt * 0.5);
+            ctx.lineTo(4.5, -5.5 + tilt * 0.5);
+          } else if (expr === 'happy') {
+            ctx.moveTo(-4, -7);
+            ctx.quadraticCurveTo(0, -8.5, 4, -6.5);
+          } else {
+            ctx.moveTo(-4, -6);
+            ctx.lineTo(4, -6.2);
+          }
+          ctx.stroke();
+
+          // Lentes según perfil
+          if (prof.glasses !== 'none') {
+            ctx.strokeStyle = prof.id === 'ingles' ? 'rgb(236, 72, 153)' : 'rgb(30, 41, 59)';
+            ctx.lineWidth = 1.8;
+            if (prof.glasses === 'round') {
+              ctx.beginPath();
+              ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+              ctx.stroke();
+            } else {
+              ctx.strokeRect(-5.2, -4.4, 10.4, 8.8);
+            }
+          }
+
+          ctx.restore();
+        });
+
+        // Puente de lentes
+        if (prof.glasses !== 'none') {
+          ctx.strokeStyle = prof.id === 'ingles' ? 'rgb(236, 72, 153)' : 'rgb(30, 41, 59)';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(1, -16);
+          ctx.lineTo(5, -16);
+          ctx.stroke();
+        }
+      },
+
+      drawMouth(ctx, prof, expr, time) {
+        ctx.save();
+        ctx.translate(3.5, -6.5);
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+
+        if (prof.isFemale && expr !== 'angry') {
+          ctx.fillStyle = 'rgb(225, 29, 72)';
+        } else {
+          ctx.fillStyle = 'rgb(153, 27, 27)';
+        }
+
+        if (expr === 'angry') {
+          ctx.beginPath();
+          ctx.roundRect(-5, -2.5, 10, 5.5, 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = 'rgb(255, 255, 255)';
+          ctx.fillRect(-4, -2, 8, 1.8);
+          ctx.fillRect(-4, 0.8, 8, 1.6);
+        } else if (expr === 'shock') {
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 3.6, 4.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (expr === 'happy') {
+          ctx.beginPath();
+          ctx.arc(0, -1, 4.4, 0, Math.PI);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else if (expr === 'strict') {
+          const open = Math.abs(Math.sin(time * 9)) * 2.5;
+          ctx.beginPath();
+          ctx.roundRect(-4, -1, 8, 2 + open, 1.5);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(-3.5, 0);
+          ctx.quadraticCurveTo(0, 1.5, 4, -0.5);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+    };
+
+    window.ProfeRig = ProfeRig;
+
+    // Bucle de renderizado limpio centrado en pantalla
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function render(ms) {
+      const t = ms * 0.001;
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      ProfeRig.draw(ctx, {
+        x: window.innerWidth / 2,
+        y: window.innerHeight / 2 + 90,
+        scale: 1.9,
+        anim: 'talk',
+        time: t
+      });
+      requestAnimationFrame(render);
+    }
+    window.onload = () => requestAnimationFrame(render);
+  </script>
+</body>
+</html>

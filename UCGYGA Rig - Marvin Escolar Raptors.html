@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UCGYGA - Marvin Rig</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0f172a; }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <script>
+    /**
+     * ============================================================================
+     * RIG OFICIAL UCGYGA: MARVIN (UNIFORME DEPORTIVO RAPTORS 1941)
+     * Proporción canon: ~0.78x altura respecto a Gohan, ligeramente más compacto.
+     * Uso: MarvinRig.draw(ctx, { x, y, scale, flipX, anim, time, expression })
+     * Animaciones: 'idle' | 'walk' | 'run' | 'fly' | 'powerup' | 'attack' | 'panic'
+     * Expresiones: 'neutral' | 'happy' | 'angry' | 'shock' | 'pain'
+     * ============================================================================
+     */
+    const MarvinRig = {
+      _logoCache: null,
+
+      palette: {
+        skin: '#d99e73',
+        skinShadow: '#b87d56',
+        hair: '#3b2316',
+        hairHighlight: '#5c3824',
+        shirtMain: '#dc2626',
+        shirtDark: '#991b1b',
+        pantsMain: '#94a3b8',
+        pantsDark: '#64748b',
+        pantsStripe: '#dc2626',
+        shoesMain: '#f8fafc',
+        shoesAccent: '#dc2626',
+        shoesSole: '#cbd5e1',
+        auraBlue: 'rgba(56, 189, 248, 0.38)',
+        auraPower: 'rgba(250, 204, 21, 0.42)',
+        outline: '#090d16'
+      },
+
+      // Genera y cachea el emblema "SECUNDARIA FEDERAL RAPTORS DESDE 1941"
+      getLogoCanvas() {
+        if (this._logoCache) return this._logoCache;
+
+        const size = 260;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const g = c.getContext('2d');
+        const cx = size / 2;
+        const cy = size / 2;
+
+        g.save();
+        g.translate(cx, cy);
+
+        // 1. Halo exterior blanco
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.arc(0, 0, 94, 0, Math.PI * 2);
+        g.fill();
+
+        // 2. Aro rojo principal y borde fino blanco interior
+        g.fillStyle = '#ef1a1a';
+        g.beginPath();
+        g.arc(0, 0, 89, 0, Math.PI * 2);
+        g.fill();
+
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.arc(0, 0, 84, 0, Math.PI * 2);
+        g.stroke();
+
+        // 3. Centro circular blanco
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.arc(0, 0, 57, 0, Math.PI * 2);
+        g.fill();
+
+        // 4. Texto arqueado superior e inferior
+        const drawArcText = (text, radius, startAngle, endAngle, bottom = false) => {
+          g.save();
+          g.font = '900 13.5px "Arial Black", Impact, sans-serif';
+          g.fillStyle = '#ffffff';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          const step = (endAngle - startAngle) / Math.max(1, text.length - 1);
+          for (let i = 0; i < text.length; i++) {
+            const angle = startAngle + i * step;
+            g.save();
+            g.rotate(angle);
+            g.translate(0, bottom ? radius : -radius);
+            g.fillText(text[i], 0, 0);
+            g.restore();
+          }
+          g.restore();
+        };
+
+        drawArcText('SECUNDARIA FEDERAL', 70.5, -1.24, 1.24, false);
+        drawArcText('DESDE 1941', 70.5, 0.72, -0.72, true);
+
+        // 5. Bloque central "Raptors" con cola tipo béisbol
+        g.save();
+        g.rotate(-0.14);
+
+        const drawScriptAndTail = () => {
+          g.font = 'italic 900 58px "Brush Script MT", "Trebuchet MS", Georgia, serif';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText('Raptors', 2, -3);
+
+          g.beginPath();
+          g.moveTo(-98, 36);
+          g.quadraticCurveTo(-22, 13, 96, 12);
+          g.quadraticCurveTo(106, 12, 102, 20);
+          g.quadraticCurveTo(12, 24, -46, 40);
+          g.lineTo(-56, 33);
+          g.quadraticCurveTo(-78, 38, -98, 44);
+          g.closePath();
+          g.fill();
+        };
+
+        g.lineJoin = 'round';
+        g.lineCap = 'round';
+        g.strokeStyle = '#ef1a1a';
+        g.fillStyle = '#ef1a1a';
+        g.lineWidth = 17;
+        g.strokeText('Raptors', 2, -3);
+        drawScriptAndTail();
+
+        g.strokeStyle = '#ffffff';
+        g.fillStyle = '#ffffff';
+        g.lineWidth = 10.5;
+        g.strokeText('Raptors', 2, -3);
+        drawScriptAndTail();
+
+        g.save();
+        g.translate(3.5, 3.5);
+        g.fillStyle = '#efb894';
+        drawScriptAndTail();
+        g.restore();
+
+        g.fillStyle = '#ef1a1a';
+        drawScriptAndTail();
+
+        g.restore();
+        g.restore();
+
+        this._logoCache = c;
+        return c;
+      },
+
+      limb(ctx, x1, y1, x2, y2, r1, r2, fill, stroke = true) {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const perp = angle + Math.PI / 2;
+        ctx.beginPath();
+        ctx.arc(x1, y1, r1, perp, perp + Math.PI);
+        ctx.arc(x2, y2, r2, perp + Math.PI, perp);
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        if (stroke) {
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = this.palette.outline;
+          ctx.stroke();
+        }
+      },
+
+      draw(ctx, { x = 0, y = 0, scale = 1, flipX = false, anim = 'idle', time = 0, expression = null } = {}) {
+        const p = this.palette;
+        const expr = expression || (
+          anim === 'powerup' || anim === 'attack' ? 'angry' :
+          anim === 'panic' ? 'shock' :
+          anim === 'fly' ? 'shock' : 'neutral'
+        );
+
+        let bodyY = 0, bodyTilt = 0, headTilt = 0;
+        let lLegAngle = 0, rLegAngle = 0, lKnee = 0, rKnee = 0;
+        let lArmAngle = 0, rArmAngle = 0, lElbow = 0, rElbow = 0;
+        let shakeX = 0, shakeY = 0;
+
+        if (anim === 'idle') {
+          const b = Math.sin(time * 3.8);
+          bodyY = b * 2.0;
+          bodyTilt = Math.sin(time * 1.9) * 0.03;
+          headTilt = -b * 0.035;
+          lArmAngle = 0.2 + b * 0.04;
+          rArmAngle = -0.2 - b * 0.04;
+          lElbow = -0.25;
+          rElbow = -0.25;
+        } else if (anim === 'walk') {
+          const w = time * 6.8;
+          bodyY = Math.abs(Math.sin(w)) * -3.2;
+          bodyTilt = 0.08;
+          headTilt = -0.05;
+          lLegAngle = Math.sin(w) * 0.52;
+          rLegAngle = -Math.sin(w) * 0.52;
+          lKnee = Math.max(0, -Math.sin(w)) * 0.58;
+          rKnee = Math.max(0, Math.sin(w)) * 0.58;
+          lArmAngle = -Math.sin(w) * 0.46;
+          rArmAngle = Math.sin(w) * 0.46;
+          lElbow = -0.35;
+          rElbow = -0.35;
+        } else if (anim === 'run' || anim === 'panic') {
+          const s = time * (anim === 'panic' ? 15 : 12.5);
+          bodyY = Math.abs(Math.sin(s)) * -6.5;
+          bodyTilt = anim === 'panic' ? 0.34 : 0.28;
+          headTilt = -0.18;
+          lLegAngle = Math.sin(s) * 0.9;
+          rLegAngle = -Math.sin(s) * 0.9;
+          lKnee = Math.max(0, -Math.sin(s)) * 1.15;
+          rKnee = Math.max(0, Math.sin(s)) * 1.15;
+          if (anim === 'panic') {
+            lArmAngle = -2.3 + Math.sin(s * 1.4) * 0.35;
+            rArmAngle = -2.5 - Math.sin(s * 1.4) * 0.35;
+            lElbow = -0.45;
+            rElbow = -0.45;
+          } else {
+            lArmAngle = -Math.sin(s) * 0.9;
+            rArmAngle = Math.sin(s) * 0.9;
+            lElbow = -0.85;
+            rElbow = -0.85;
+          }
+        } else if (anim === 'fly') {
+          const hover = Math.sin(time * 7) * 5;
+          bodyY = -36 + hover;
+          bodyTilt = 1.25;
+          headTilt = -0.9;
+          lLegAngle = 0.2 + Math.sin(time * 16) * 0.08;
+          rLegAngle = 0.42 - Math.sin(time * 16) * 0.08;
+          lKnee = 0.22;
+          rKnee = 0.52;
+          lArmAngle = -2.55;
+          rArmAngle = 0.6;
+          lElbow = -0.15;
+          rElbow = -0.25;
+        } else if (anim === 'powerup') {
+          shakeX = (Math.random() - 0.5) * 3.2;
+          shakeY = (Math.random() - 0.5) * 2.4;
+          bodyY = 2.5 + Math.sin(time * 24) * 1.2;
+          bodyTilt = 0.06;
+          headTilt = -0.12;
+          lLegAngle = -0.28;
+          rLegAngle = 0.28;
+          lKnee = 0.2;
+          rKnee = 0.2;
+          lArmAngle = 0.55;
+          rArmAngle = -0.55;
+          lElbow = -1.2;
+          rElbow = -1.2;
+        } else if (anim === 'attack') {
+          const punch = Math.sin(time * 10);
+          bodyY = -2;
+          bodyTilt = 0.24;
+          headTilt = -0.14;
+          lLegAngle = -0.35;
+          rLegAngle = 0.42;
+          lKnee = 0.25;
+          rKnee = 0.12;
+          lArmAngle = 0.65;
+          lElbow = -1.1;
+          rArmAngle = -1.45 + punch * 0.25;
+          rElbow = -0.15;
+        }
+
+        // Factor de estatura cortita de Marvin (0.78x respecto a Gohan)
+        const marvinHeightRatio = 0.78;
+        const s = scale * marvinHeightRatio;
+
+        ctx.save();
+        ctx.translate(x + shakeX, y + shakeY);
+        ctx.scale(flipX ? -s : s, s);
+
+        // Sombra en el suelo
+        ctx.save();
+        const shadowScale = anim === 'fly' ? 0.65 : 1 - Math.abs(bodyY) * 0.015;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 29 * shadowScale, 6 * shadowScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Aura de energía
+        if (anim === 'fly' || anim === 'powerup') {
+          this.drawAura(ctx, time, anim === 'powerup' ? p.auraPower : p.auraBlue, anim === 'fly');
+        }
+
+        // Esqueleto más compacto y bajito
+        ctx.translate(0, -56 + bodyY);
+        ctx.rotate(bodyTilt);
+
+        this.drawArm(ctx, -11, -30, lArmAngle, lElbow, true);
+        this.drawLeg(ctx, -8.5, 2, lLegAngle, lKnee, true);
+        this.drawLeg(ctx, 8.5, 2, rLegAngle, rKnee, false);
+        this.drawTorso(ctx);
+
+        // Cabeza proporcionalmente un poco más grande (estilo personaje bajito)
+        ctx.save();
+        ctx.translate(0, -37);
+        ctx.scale(1.08, 1.05);
+        ctx.rotate(headTilt);
+        this.drawHead(ctx, expr, time);
+        ctx.restore();
+
+        this.drawArm(ctx, 11.5, -30, rArmAngle, rElbow, false);
+
+        ctx.restore();
+      },
+
+      drawAura(ctx, time, color, isFlying) {
+        ctx.save();
+        ctx.translate(0, -54);
+        if (isFlying) {
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+          ctx.lineWidth = 2.5;
+          for (let i = -2; i <= 2; i++) {
+            const offset = ((time * 450 + i * 70) % 140);
+            ctx.beginPath();
+            ctx.moveTo(-38 - offset, i * 14);
+            ctx.lineTo(-102 - offset, i * 14);
+            ctx.stroke();
+          }
+        }
+        const pulse = 1 + Math.sin(time * 20) * 0.09;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (let i = 0; i < 14; i++) {
+          const a = (i / 14) * Math.PI * 2;
+          const r = (i % 2 === 0 ? 60 : 43) * pulse;
+          const px = Math.cos(a) * r * 0.88;
+          const py = Math.sin(a) * r * 1.22 - 8;
+          i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      },
+
+      drawLeg(ctx, hipX, hipY, hipAngle, kneeAngle, isBack) {
+        const p = this.palette;
+        const pantsFill = isBack ? p.pantsDark : p.pantsMain;
+        const stripeFill = isBack ? '#991b1b' : p.pantsStripe;
+
+        ctx.save();
+        ctx.translate(hipX, hipY);
+        ctx.rotate(hipAngle);
+
+        // Muslo corto pantalonera gris
+        this.limb(ctx, 0, 0, 0, 24, 9.2, 7.6, pantsFill);
+        ctx.fillStyle = stripeFill;
+        ctx.beginPath();
+        ctx.moveTo(-7.5, 2);
+        ctx.lineTo(-4.5, 2);
+        ctx.lineTo(-3.8, 23);
+        ctx.lineTo(-6.3, 23);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.translate(0, 24);
+        ctx.rotate(kneeAngle);
+
+        // Pantorrilla corta pantalonera gris
+        this.limb(ctx, 0, 0, 0, 22, 7.6, 6.5, pantsFill);
+        ctx.fillStyle = stripeFill;
+        ctx.beginPath();
+        ctx.moveTo(-6.3, 1);
+        ctx.lineTo(-3.8, 1);
+        ctx.lineTo(-3.0, 20);
+        ctx.lineTo(-5.3, 20);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tenis blancos con franja roja
+        ctx.translate(0, 22);
+        ctx.fillStyle = isBack ? '#e2e8f0' : p.shoesMain;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-7, -2);
+        ctx.lineTo(14.5, 1);
+        ctx.quadraticCurveTo(18.5, 5, 16.5, 9);
+        ctx.lineTo(-8, 9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isBack ? '#991b1b' : p.shoesAccent;
+        ctx.beginPath();
+        ctx.moveTo(-4, 2);
+        ctx.lineTo(8.5, 3.5);
+        ctx.lineTo(6.5, 6.5);
+        ctx.lineTo(-5, 6.5);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = p.shoesSole;
+        ctx.fillRect(-7, 6.8, 22.5, 2.2);
+        ctx.restore();
+      },
+
+      drawArm(ctx, shX, shY, shAngle, elbowAngle, isBack) {
+        const p = this.palette;
+        const skinFill = isBack ? p.skinShadow : p.skin;
+        const sleeveFill = isBack ? p.shirtDark : p.shirtMain;
+
+        ctx.save();
+        ctx.translate(shX, shY);
+        ctx.rotate(shAngle);
+
+        // Brazo superior corto + manga roja
+        this.limb(ctx, 0, 0, 0, 16, 6.6, 5.8, skinFill);
+        this.limb(ctx, 0, -1, 0, 9.5, 7.8, 7.4, sleeveFill);
+
+        // Antebrazo corto
+        ctx.translate(0, 16);
+        ctx.rotate(elbowAngle);
+        this.limb(ctx, 0, 0, 0, 15, 5.6, 4.6, skinFill);
+
+        // Mano
+        ctx.translate(0, 16);
+        ctx.fillStyle = skinFill;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 2, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      },
+
+      drawTorso(ctx) {
+        const p = this.palette;
+        ctx.save();
+
+        // Playera deportiva roja (torso más compacto y ligeramente ancho)
+        ctx.fillStyle = p.shirtMain;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.3;
+        ctx.beginPath();
+        ctx.moveTo(-14.5, -35);
+        ctx.lineTo(14.5, -35);
+        ctx.lineTo(13, 4);
+        ctx.lineTo(-13, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Cuello oscuro
+        ctx.fillStyle = p.shirtDark;
+        ctx.beginPath();
+        ctx.moveTo(-8.5, -35.5);
+        ctx.lineTo(8.5, -35.5);
+        ctx.lineTo(2, -27.5);
+        ctx.lineTo(-3.5, -27.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Emblema "Secundaria Federal Raptors Desde 1941" en pecho izquierdo
+        const logo = this.getLogoCanvas();
+        ctx.drawImage(logo, -0.2, -29.5, 13.5, 13.5);
+
+        ctx.restore();
+      },
+
+      drawHead(ctx, expr, time) {
+        const p = this.palette;
+
+        // Cuello corto
+        ctx.fillStyle = p.skinShadow;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(-5, -5, 10, 8);
+        ctx.strokeRect(-5, -5, 10, 8);
+
+        // Rostro ligeramente más redondeado
+        ctx.fillStyle = p.skin;
+        ctx.beginPath();
+        ctx.moveTo(-16, -27);
+        ctx.lineTo(16, -27);
+        ctx.quadraticCurveTo(17, -14, 13, -7);
+        ctx.quadraticCurveTo(6, -1.5, 1, -1.5);
+        ctx.quadraticCurveTo(-7, -1.5, -13, -7);
+        ctx.quadraticCurveTo(-17, -14, -16, -27);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Oreja
+        ctx.beginPath();
+        ctx.arc(-16, -16, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        const blink = (Math.sin(time * 1.45) > 0.985 && expr !== 'angry' && expr !== 'shock');
+        this.drawEyes(ctx, expr, blink);
+        this.drawMouth(ctx, expr);
+
+        // Cabello castaño desordenado (diferenciado del de Gohan)
+        ctx.fillStyle = p.hair;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-17, -17);
+        ctx.quadraticCurveTo(-22, -24, -19, -31);
+        ctx.quadraticCurveTo(-22, -39, -11, -39);
+        ctx.quadraticCurveTo(-7, -45, 0, -40);
+        ctx.quadraticCurveTo(8, -45, 13, -38);
+        ctx.quadraticCurveTo(21, -36, 18, -28);
+        ctx.quadraticCurveTo(21, -22, 14, -19);
+        ctx.lineTo(10, -24);
+        ctx.lineTo(6, -18);
+        ctx.lineTo(2, -24);
+        ctx.lineTo(-3, -17);
+        ctx.lineTo(-8, -23);
+        ctx.lineTo(-13, -18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Brillo suave en el cabello
+        ctx.strokeStyle = p.hairHighlight;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-8, -34);
+        ctx.quadraticCurveTo(-2, -36, 4, -33);
+        ctx.stroke();
+      },
+
+      drawEyes(ctx, expr, blink) {
+        const p = this.palette;
+        const eyePositions = [-3, 9];
+
+        eyePositions.forEach((ex, idx) => {
+          ctx.save();
+          ctx.translate(ex, -15.5);
+          if (blink) {
+            ctx.strokeStyle = p.outline;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(-4, 0);
+            ctx.lineTo(4, 0);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = p.outline;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            const rx = idx === 0 ? 4.4 : 3.8;
+            const ry = expr === 'shock' ? 5.2 : 4.6;
+            ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#1e1b18';
+            ctx.beginPath();
+            ctx.arc(0.8, 0.2, expr === 'shock' ? 1.5 : 2.1, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(0.2, -0.8, 0.85, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Cejas expresivas
+          ctx.strokeStyle = p.outline;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          if (expr === 'angry') {
+            const tilt = idx === 0 ? 2.4 : -2.4;
+            ctx.moveTo(-4.2, -5.5 - tilt * 0.5);
+            ctx.lineTo(4.2, -5.5 + tilt * 0.5);
+          } else if (expr === 'shock' || expr === 'pain') {
+            ctx.moveTo(-4, -7.2);
+            ctx.quadraticCurveTo(0, -8.5, 4, -6.8);
+          } else {
+            ctx.moveTo(-4, -6.2);
+            ctx.lineTo(4, -6.4);
+          }
+          ctx.stroke();
+          ctx.restore();
+        });
+      },
+
+      drawMouth(ctx, expr) {
+        const p = this.palette;
+        ctx.save();
+        ctx.translate(3.5, -6.5);
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2;
+
+        if (expr === 'shock') {
+          ctx.fillStyle = '#7f1d1d';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 3.5, 4.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (expr === 'angry' || expr === 'pain') {
+          ctx.fillStyle = '#991b1b';
+          ctx.beginPath();
+          ctx.roundRect(-4.8, -2.2, 9.6, 5, 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-3.8, -1.8, 7.6, 1.6);
+          ctx.fillRect(-3.8, 0.7, 7.6, 1.5);
+        } else if (expr === 'happy') {
+          ctx.fillStyle = '#991b1b';
+          ctx.beginPath();
+          ctx.arc(0, -1, 4.2, 0, Math.PI);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(-3.5, 0);
+          ctx.quadraticCurveTo(0.5, 2, 4.2, -0.5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    };
+
+    // Bucle de renderizado limpio
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function render(ms) {
+      const t = ms * 0.001;
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      MarvinRig.draw(ctx, {
+        x: window.innerWidth / 2,
+        y: window.innerHeight / 2 + 85,
+        scale: 1.9,
+        anim: 'idle',
+        time: t
+      });
+      requestAnimationFrame(render);
+    }
+    window.onload = () => requestAnimationFrame(render);
+  </script>
+</body>
+</html>

@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UCGYGA - Gohan Escolar Raptors Rig</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0f172a; }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <script>
+    /**
+     * ============================================================================
+     * RIG OFICIAL UCGYGA: GOHAN ESCOLAR (UNIFORME DEPORTIVO RAPTORS 1941)
+     * Uso: GohanEscolarRig.draw(ctx, { x, y, scale, flipX, anim, time, expression })
+     * Animaciones: 'idle' | 'walk' | 'run' | 'fly' | 'powerup' | 'attack'
+     * ============================================================================
+     */
+    const GohanEscolarRig = {
+      _logoCache: null,
+
+      palette: {
+        skin: '#ffdbbe',
+        skinShadow: '#e8b996',
+        hair: '#11151c',
+        hairHighlight: '#2b3547',
+        shirtMain: '#dc2626',
+        shirtDark: '#991b1b',
+        shirtTrim: '#f8fafc',
+        pantsMain: '#94a3b8',
+        pantsDark: '#64748b',
+        pantsStripe: '#dc2626',
+        shoesMain: '#f8fafc',
+        shoesAccent: '#dc2626',
+        shoesSole: '#cbd5e1',
+        auraBlue: 'rgba(56, 189, 248, 0.38)',
+        auraPower: 'rgba(250, 204, 21, 0.42)',
+        outline: '#090d16'
+      },
+
+      // Genera y cachea en alta resolución el emblema "SECUNDARIA FEDERAL RAPTORS DESDE 1941"
+      getLogoCanvas() {
+        if (this._logoCache) return this._logoCache;
+
+        const size = 260;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const g = c.getContext('2d');
+        const cx = size / 2;
+        const cy = size / 2;
+
+        g.save();
+        g.translate(cx, cy);
+
+        // 1. Halo exterior blanco para máximo contraste sobre playera roja
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.arc(0, 0, 94, 0, Math.PI * 2);
+        g.fill();
+
+        // 2. Aro rojo principal y borde fino blanco interior
+        g.fillStyle = '#ef1a1a';
+        g.beginPath();
+        g.arc(0, 0, 89, 0, Math.PI * 2);
+        g.fill();
+
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.arc(0, 0, 84, 0, Math.PI * 2);
+        g.stroke();
+
+        // 3. Centro circular blanco
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.arc(0, 0, 57, 0, Math.PI * 2);
+        g.fill();
+
+        // 4. Texto arqueado superior: "SECUNDARIA FEDERAL"
+        const drawArcText = (text, radius, startAngle, endAngle, bottom = false) => {
+          g.save();
+          g.font = '900 13.5px "Arial Black", Impact, sans-serif';
+          g.fillStyle = '#ffffff';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          const step = (endAngle - startAngle) / Math.max(1, text.length - 1);
+          for (let i = 0; i < text.length; i++) {
+            const angle = startAngle + i * step;
+            g.save();
+            g.rotate(angle);
+            if (bottom) {
+              g.translate(0, radius);
+            } else {
+              g.translate(0, -radius);
+            }
+            g.fillText(text[i], 0, 0);
+            g.restore();
+          }
+          g.restore();
+        };
+
+        drawArcText('SECUNDARIA FEDERAL', 70.5, -1.24, 1.24, false);
+        drawArcText('DESDE 1941', 70.5, 0.72, -0.72, true);
+
+        // 5. Bloque central "Raptors" con cola tipo béisbol, sombra beige y contorno blanco/rojo
+        g.save();
+        g.rotate(-0.14);
+
+        const drawScriptAndTail = () => {
+          g.font = 'italic 900 58px "Brush Script MT", "Trebuchet MS", Georgia, serif';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText('Raptors', 2, -3);
+
+          // Cola deportiva tipo béisbol debajo de "Raptors"
+          g.beginPath();
+          g.moveTo(-98, 36);
+          g.quadraticCurveTo(-22, 13, 96, 12);
+          g.quadraticCurveTo(106, 12, 102, 20);
+          g.quadraticCurveTo(12, 24, -46, 40);
+          g.lineTo(-56, 33);
+          g.quadraticCurveTo(-78, 38, -98, 44);
+          g.closePath();
+          g.fill();
+        };
+
+        // Capa A: Borde exterior rojo grueso
+        g.lineJoin = 'round';
+        g.lineCap = 'round';
+        g.strokeStyle = '#ef1a1a';
+        g.fillStyle = '#ef1a1a';
+        g.lineWidth = 17;
+        g.strokeText('Raptors', 2, -3);
+        drawScriptAndTail();
+
+        // Capa B: Borde blanco limpio
+        g.strokeStyle = '#ffffff';
+        g.fillStyle = '#ffffff';
+        g.lineWidth = 10.5;
+        g.strokeText('Raptors', 2, -3);
+        drawScriptAndTail();
+
+        // Capa C: Sombra 3D durazno/beige (#f2c6a0)
+        g.save();
+        g.translate(3.5, 3.5);
+        g.fillStyle = '#efb894';
+        drawScriptAndTail();
+        g.restore();
+
+        // Capa D: Relleno principal rojo intenso
+        g.fillStyle = '#ef1a1a';
+        drawScriptAndTail();
+
+        g.restore();
+        g.restore();
+
+        this._logoCache = c;
+        return c;
+      },
+
+      limb(ctx, x1, y1, x2, y2, r1, r2, fill, stroke = true) {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const perp = angle + Math.PI / 2;
+        ctx.beginPath();
+        ctx.arc(x1, y1, r1, perp, perp + Math.PI);
+        ctx.arc(x2, y2, r2, perp + Math.PI, perp);
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        if (stroke) {
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = this.palette.outline;
+          ctx.stroke();
+        }
+      },
+
+      draw(ctx, { x = 0, y = 0, scale = 1, flipX = false, anim = 'idle', time = 0, expression = null } = {}) {
+        const p = this.palette;
+        const expr = expression || (
+          anim === 'powerup' || anim === 'attack' ? 'angry' :
+          anim === 'fly' ? 'determined' : 'neutral'
+        );
+
+        let bodyY = 0, bodyTilt = 0, headTilt = 0;
+        let lLegAngle = 0, rLegAngle = 0, lKnee = 0, rKnee = 0;
+        let lArmAngle = 0, rArmAngle = 0, lElbow = 0, rElbow = 0;
+        let shakeX = 0, shakeY = 0;
+
+        if (anim === 'idle') {
+          const b = Math.sin(time * 3.4);
+          bodyY = b * 2.4;
+          bodyTilt = Math.sin(time * 1.7) * 0.028;
+          headTilt = -b * 0.03;
+          lArmAngle = 0.16 + b * 0.04;
+          rArmAngle = -0.16 - b * 0.04;
+          lElbow = -0.22;
+          rElbow = -0.22;
+        } else if (anim === 'walk') {
+          const w = time * 5.8;
+          bodyY = Math.abs(Math.sin(w)) * -3.5;
+          bodyTilt = 0.08;
+          headTilt = -0.05;
+          lLegAngle = Math.sin(w) * 0.48;
+          rLegAngle = -Math.sin(w) * 0.48;
+          lKnee = Math.max(0, -Math.sin(w)) * 0.55;
+          rKnee = Math.max(0, Math.sin(w)) * 0.55;
+          lArmAngle = -Math.sin(w) * 0.42;
+          rArmAngle = Math.sin(w) * 0.42;
+          lElbow = -0.35;
+          rElbow = -0.35;
+        } else if (anim === 'run') {
+          const s = time * 11;
+          bodyY = Math.abs(Math.sin(s)) * -7;
+          bodyTilt = 0.28;
+          headTilt = -0.18;
+          lLegAngle = Math.sin(s) * 0.85;
+          rLegAngle = -Math.sin(s) * 0.85;
+          lKnee = Math.max(0, -Math.sin(s)) * 1.1;
+          rKnee = Math.max(0, Math.sin(s)) * 1.1;
+          lArmAngle = -Math.sin(s) * 0.9;
+          rArmAngle = Math.sin(s) * 0.9;
+          lElbow = -0.85;
+          rElbow = -0.85;
+        } else if (anim === 'fly') {
+          const hover = Math.sin(time * 6) * 5;
+          bodyY = -38 + hover;
+          bodyTilt = 1.28;
+          headTilt = -0.95;
+          lLegAngle = 0.15 + Math.sin(time * 14) * 0.05;
+          rLegAngle = 0.35 - Math.sin(time * 14) * 0.05;
+          lKnee = 0.15;
+          rKnee = 0.45;
+          lArmAngle = -2.6;
+          rArmAngle = 0.55;
+          lElbow = -0.15;
+          rElbow = -0.2;
+        } else if (anim === 'powerup') {
+          shakeX = (Math.random() - 0.5) * 3.4;
+          shakeY = (Math.random() - 0.5) * 2.6;
+          bodyY = 3 + Math.sin(time * 24) * 1.3;
+          bodyTilt = 0.06;
+          headTilt = -0.12;
+          lLegAngle = -0.26;
+          rLegAngle = 0.28;
+          lKnee = 0.2;
+          rKnee = 0.2;
+          lArmAngle = 0.55;
+          rArmAngle = -0.55;
+          lElbow = -1.25;
+          rElbow = -1.25;
+        } else if (anim === 'attack') {
+          const punch = Math.sin(time * 9);
+          bodyY = -2;
+          bodyTilt = 0.24;
+          headTilt = -0.14;
+          lLegAngle = -0.35;
+          rLegAngle = 0.42;
+          lKnee = 0.25;
+          rKnee = 0.12;
+          lArmAngle = 0.65;
+          lElbow = -1.1;
+          rArmAngle = -1.45 + punch * 0.25;
+          rElbow = -0.15;
+        }
+
+        ctx.save();
+        ctx.translate(x + shakeX, y + shakeY);
+        ctx.scale(flipX ? -scale : scale, scale);
+
+        // Sombra en el suelo
+        ctx.save();
+        const shadowScale = anim === 'fly' ? 0.65 : 1 - Math.abs(bodyY) * 0.015;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 28 * shadowScale, 6 * shadowScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Aura de energía
+        if (anim === 'fly' || anim === 'powerup') {
+          this.drawAura(ctx, time, anim === 'powerup' ? p.auraPower : p.auraBlue, anim === 'fly');
+        }
+
+        // Esqueleto articulado
+        ctx.translate(0, -68 + bodyY);
+        ctx.rotate(bodyTilt);
+
+        this.drawArm(ctx, -10, -36, lArmAngle, lElbow, true);
+        this.drawLeg(ctx, -8, 2, lLegAngle, lKnee, true);
+        this.drawLeg(ctx, 8, 2, rLegAngle, rKnee, false);
+        this.drawTorso(ctx);
+
+        ctx.save();
+        ctx.translate(0, -44);
+        ctx.rotate(headTilt);
+        this.drawHead(ctx, expr, time);
+        ctx.restore();
+
+        this.drawArm(ctx, 11, -36, rArmAngle, rElbow, false);
+
+        ctx.restore();
+      },
+
+      drawAura(ctx, time, color, isFlying) {
+        ctx.save();
+        ctx.translate(0, -65);
+        if (isFlying) {
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+          ctx.lineWidth = 2.5;
+          for (let i = -2; i <= 2; i++) {
+            const offset = ((time * 450 + i * 70) % 140);
+            ctx.beginPath();
+            ctx.moveTo(-40 - offset, i * 16);
+            ctx.lineTo(-110 - offset, i * 16);
+            ctx.stroke();
+          }
+        }
+        const pulse = 1 + Math.sin(time * 20) * 0.09;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (let i = 0; i < 14; i++) {
+          const a = (i / 14) * Math.PI * 2;
+          const r = (i % 2 === 0 ? 66 : 47) * pulse;
+          const px = Math.cos(a) * r * 0.85;
+          const py = Math.sin(a) * r * 1.28 - 10;
+          i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      },
+
+      drawLeg(ctx, hipX, hipY, hipAngle, kneeAngle, isBack) {
+        const p = this.palette;
+        const pantsFill = isBack ? p.pantsDark : p.pantsMain;
+        const stripeFill = isBack ? '#991b1b' : p.pantsStripe;
+
+        ctx.save();
+        ctx.translate(hipX, hipY);
+        ctx.rotate(hipAngle);
+
+        // Muslo pantalonera gris
+        this.limb(ctx, 0, 0, 0, 30, 8.8, 7.3, pantsFill);
+        // Franja roja exterior (muslo)
+        ctx.fillStyle = stripeFill;
+        ctx.beginPath();
+        ctx.moveTo(-7.2, 2);
+        ctx.lineTo(-4.3, 2);
+        ctx.lineTo(-3.5, 29);
+        ctx.lineTo(-6.0, 29);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.translate(0, 30);
+        ctx.rotate(kneeAngle);
+
+        // Pantorrilla pantalonera gris
+        this.limb(ctx, 0, 0, 0, 28, 7.3, 6.2, pantsFill);
+        // Franja roja exterior (pantorrilla)
+        ctx.fillStyle = stripeFill;
+        ctx.beginPath();
+        ctx.moveTo(-6.0, 1);
+        ctx.lineTo(-3.5, 1);
+        ctx.lineTo(-2.7, 26);
+        ctx.lineTo(-5.0, 26);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tenis blancos con detalle rojo
+        ctx.translate(0, 28);
+        ctx.fillStyle = isBack ? '#e2e8f0' : p.shoesMain;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-7, -2);
+        ctx.lineTo(14, 1);
+        ctx.quadraticCurveTo(18, 5, 16, 9);
+        ctx.lineTo(-8, 9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Franja roja del tenis
+        ctx.fillStyle = isBack ? '#991b1b' : p.shoesAccent;
+        ctx.beginPath();
+        ctx.moveTo(-4, 2);
+        ctx.lineTo(8, 3.5);
+        ctx.lineTo(6, 6.5);
+        ctx.lineTo(-5, 6.5);
+        ctx.closePath();
+        ctx.fill();
+
+        // Suela
+        ctx.fillStyle = p.shoesSole;
+        ctx.fillRect(-7, 6.8, 22, 2.2);
+        ctx.restore();
+      },
+
+      drawArm(ctx, shX, shY, shAngle, elbowAngle, isBack) {
+        const p = this.palette;
+        const skinFill = isBack ? p.skinShadow : p.skin;
+        const sleeveFill = isBack ? p.shirtDark : p.shirtMain;
+
+        ctx.save();
+        ctx.translate(shX, shY);
+        ctx.rotate(shAngle);
+
+        // Brazo superior + manga corta roja
+        this.limb(ctx, 0, 0, 0, 20, 6.4, 5.6, skinFill);
+        this.limb(ctx, 0, -1, 0, 11, 7.6, 7.2, sleeveFill);
+
+        // Antebrazo
+        ctx.translate(0, 20);
+        ctx.rotate(elbowAngle);
+        this.limb(ctx, 0, 0, 0, 19, 5.5, 4.5, skinFill);
+
+        // Mano
+        ctx.translate(0, 20);
+        ctx.fillStyle = skinFill;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 2, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      },
+
+      drawTorso(ctx) {
+        const p = this.palette;
+        ctx.save();
+
+        // Playera deportiva roja
+        ctx.fillStyle = p.shirtMain;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.3;
+        ctx.beginPath();
+        ctx.moveTo(-14, -42);
+        ctx.lineTo(14, -42);
+        ctx.lineTo(12, 4);
+        ctx.lineTo(-12, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Cuello oscuro
+        ctx.fillStyle = p.shirtDark;
+        ctx.beginPath();
+        ctx.moveTo(-8.5, -42.5);
+        ctx.lineTo(8.5, -42.5);
+        ctx.lineTo(2, -33.5);
+        ctx.lineTo(-3.5, -33.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Emblema "Secundaria Federal Raptors Desde 1941" en pecho izquierdo
+        const logo = this.getLogoCanvas();
+        ctx.drawImage(logo, -0.5, -35.5, 13.5, 13.5);
+
+        ctx.restore();
+      },
+
+      drawHead(ctx, expr, time) {
+        const p = this.palette;
+
+        // Cuello
+        ctx.fillStyle = p.skinShadow;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(-5, -6, 10, 9);
+        ctx.strokeRect(-5, -6, 10, 9);
+
+        // Rostro
+        ctx.fillStyle = p.skin;
+        ctx.beginPath();
+        ctx.moveTo(-16, -28);
+        ctx.lineTo(16, -28);
+        ctx.lineTo(15, -13);
+        ctx.quadraticCurveTo(8, -3, 1, -2);
+        ctx.quadraticCurveTo(-9, -3, -15, -13);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Oreja
+        ctx.beginPath();
+        ctx.arc(-16, -17, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        const blink = (Math.sin(time * 1.3) > 0.985 && expr !== 'angry');
+        this.drawEyes(ctx, expr, blink);
+        this.drawMouth(ctx, expr, time);
+
+        // Cabello picudo estilo Gohan
+        ctx.fillStyle = p.hair;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-17, -18);
+        ctx.lineTo(-27, -23);
+        ctx.lineTo(-19, -30);
+        ctx.lineTo(-29, -40);
+        ctx.lineTo(-14, -41);
+        ctx.lineTo(-16, -54);
+        ctx.lineTo(-3, -45);
+        ctx.lineTo(8, -56);
+        ctx.lineTo(11, -43);
+        ctx.lineTo(24, -48);
+        ctx.lineTo(17, -34);
+        ctx.lineTo(25, -27);
+        ctx.lineTo(15, -23);
+        ctx.lineTo(11, -17);
+        ctx.lineTo(6, -24);
+        ctx.lineTo(1, -16);
+        ctx.lineTo(-4, -24);
+        ctx.lineTo(-11, -18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Brillo de cabello
+        ctx.strokeStyle = p.hairHighlight;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-10, -37);
+        ctx.lineTo(-4, -33);
+        ctx.moveTo(4, -38);
+        ctx.lineTo(9, -33);
+        ctx.stroke();
+      },
+
+      drawEyes(ctx, expr, blink) {
+        const p = this.palette;
+        const eyePositions = [-3, 9];
+
+        eyePositions.forEach((ex, idx) => {
+          ctx.save();
+          ctx.translate(ex, -16);
+          if (blink) {
+            ctx.strokeStyle = p.outline;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(-4, 0);
+            ctx.lineTo(4, 0);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = p.outline;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, idx === 0 ? 4.2 : 3.6, 4.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = expr === 'angry' ? '#dc2626' : '#0f172a';
+            ctx.beginPath();
+            ctx.arc(0.8, 0.2, 2.1, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(0.2, -0.8, 0.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          ctx.strokeStyle = p.outline;
+          ctx.lineWidth = 2.3;
+          ctx.beginPath();
+          if (expr === 'angry' || expr === 'determined') {
+            const tilt = idx === 0 ? 2.5 : -2.5;
+            ctx.moveTo(-4.5, -5.5 - tilt * 0.5);
+            ctx.lineTo(4.5, -5.5 + tilt * 0.5);
+          } else {
+            ctx.moveTo(-4, -6);
+            ctx.lineTo(4, -6.5);
+          }
+          ctx.stroke();
+          ctx.restore();
+        });
+      },
+
+      drawMouth(ctx, expr, time) {
+        const p = this.palette;
+        ctx.save();
+        ctx.translate(3.5, -7);
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2;
+
+        if (expr === 'angry') {
+          ctx.fillStyle = '#991b1b';
+          ctx.beginPath();
+          ctx.roundRect(-5, -2.5, 10, 5.5, 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-4, -2, 8, 1.8);
+          ctx.fillRect(-4, 0.8, 8, 1.6);
+        } else if (expr === 'determined') {
+          ctx.beginPath();
+          ctx.moveTo(-4, 0);
+          ctx.quadraticCurveTo(0, 2.5, 5, -1);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(-3.5, 0);
+          ctx.quadraticCurveTo(0, 1.5, 4, -0.5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    };
+
+    // Bucle de renderizado limpio
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function render(ms) {
+      const t = ms * 0.001;
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      GohanEscolarRig.draw(ctx, {
+        x: window.innerWidth / 2,
+        y: window.innerHeight / 2 + 85,
+        scale: 1.9,
+        anim: 'idle',
+        time: t
+      });
+      requestAnimationFrame(render);
+    }
+    window.onload = () => requestAnimationFrame(render);
+  </script>
+</body>
+</html>

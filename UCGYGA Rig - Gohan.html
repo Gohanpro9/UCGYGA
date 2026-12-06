@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UCGYGA - Gohan Rig</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0f172a; }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <script>
+    /**
+     * ============================================================================
+     * RIG OFICIAL UCGYGA: GOHAN (MÓDULO REUTILIZABLE)
+     * Uso: GohanRig.draw(ctx, { x, y, scale, flipX, anim, time, expression })
+     * ============================================================================
+     */
+    const GohanRig = {
+      palette: {
+        skin: '#ffdbbe',
+        skinShadow: '#e8b996',
+        hair: '#11151c',
+        hairHighlight: '#2b3547',
+        jacketMain: '#1d4ed8',
+        jacketDark: '#0f172a',
+        jacketAccent: '#38bdf8',
+        shirtInner: '#f8fafc',
+        pants: '#1e293b',
+        shoesMain: '#ef4444',
+        shoesSole: '#f8fafc',
+        auraBlue: 'rgba(56, 189, 248, 0.38)',
+        auraAngry: 'rgba(249, 115, 22, 0.42)',
+        outline: '#090d16'
+      },
+
+      limb(ctx, x1, y1, x2, y2, r1, r2, fill, stroke = true) {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const perp = angle + Math.PI / 2;
+        ctx.beginPath();
+        ctx.arc(x1, y1, r1, perp, perp + Math.PI);
+        ctx.arc(x2, y2, r2, perp + Math.PI, perp);
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        if (stroke) {
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = this.palette.outline;
+          ctx.stroke();
+        }
+      },
+
+      draw(ctx, { x = 0, y = 0, scale = 1, flipX = false, anim = 'idle', time = 0, expression = null } = {}) {
+        const p = this.palette;
+        const expr = expression || (anim === 'angry' ? 'angry' : anim === 'talk' ? 'talk' : anim === 'fly' ? 'determined' : 'neutral');
+
+        let bodyY = 0, bodyTilt = 0, headTilt = 0;
+        let lLegAngle = 0, rLegAngle = 0, lKnee = 0, rKnee = 0;
+        let lArmAngle = 0, rArmAngle = 0, lElbow = 0, rElbow = 0;
+        let shakeX = 0, shakeY = 0;
+
+        if (anim === 'idle') {
+          const b = Math.sin(time * 3.5);
+          bodyY = b * 2.5;
+          bodyTilt = Math.sin(time * 1.75) * 0.03;
+          headTilt = -b * 0.03;
+          lArmAngle = 0.18 + b * 0.04;
+          rArmAngle = -0.18 - b * 0.04;
+          lElbow = -0.25;
+          rElbow = -0.25;
+        } else if (anim === 'run') {
+          const s = time * 11;
+          bodyY = Math.abs(Math.sin(s)) * -7;
+          bodyTilt = 0.28;
+          headTilt = -0.18;
+          lLegAngle = Math.sin(s) * 0.85;
+          rLegAngle = -Math.sin(s) * 0.85;
+          lKnee = Math.max(0, -Math.sin(s)) * 1.1;
+          rKnee = Math.max(0, Math.sin(s)) * 1.1;
+          lArmAngle = -Math.sin(s) * 0.9;
+          rArmAngle = Math.sin(s) * 0.9;
+          lElbow = -0.8;
+          rElbow = -0.8;
+        } else if (anim === 'fly') {
+          const hover = Math.sin(time * 6) * 5;
+          bodyY = -38 + hover;
+          bodyTilt = 1.28;
+          headTilt = -0.95;
+          lLegAngle = 0.15 + Math.sin(time * 14) * 0.05;
+          rLegAngle = 0.35 - Math.sin(time * 14) * 0.05;
+          lKnee = 0.15;
+          rKnee = 0.45;
+          lArmAngle = -2.6;
+          rArmAngle = 0.55;
+          lElbow = -0.15;
+          rElbow = -0.2;
+        } else if (anim === 'angry') {
+          shakeX = (Math.random() - 0.5) * 3.2;
+          shakeY = (Math.random() - 0.5) * 2.5;
+          bodyY = 2 + Math.sin(time * 22) * 1.2;
+          bodyTilt = 0.08;
+          headTilt = 0.12;
+          lLegAngle = -0.22;
+          rLegAngle = 0.24;
+          lKnee = 0.15;
+          rKnee = 0.15;
+          lArmAngle = 0.45;
+          rArmAngle = -0.45;
+          lElbow = -1.15;
+          rElbow = -1.15;
+        } else if (anim === 'talk') {
+          const g = Math.sin(time * 7);
+          bodyY = Math.abs(Math.sin(time * 3.5)) * -1.8;
+          bodyTilt = Math.sin(time * 2.5) * 0.04;
+          headTilt = Math.sin(time * 5) * 0.06;
+          lArmAngle = 0.2;
+          rArmAngle = -0.65 + g * 0.35;
+          lElbow = -0.3;
+          rElbow = -0.95 + Math.cos(time * 7) * 0.3;
+        }
+
+        ctx.save();
+        ctx.translate(x + shakeX, y + shakeY);
+        ctx.scale(flipX ? -scale : scale, scale);
+
+        // Sombra
+        ctx.save();
+        const shadowScale = anim === 'fly' ? 0.65 : 1 - Math.abs(bodyY) * 0.015;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 28 * shadowScale, 6 * shadowScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Aura
+        if (anim === 'fly' || anim === 'angry') {
+          this.drawAura(ctx, time, anim === 'angry' ? p.auraAngry : p.auraBlue, anim === 'fly');
+        }
+
+        // Cuerpo
+        ctx.translate(0, -68 + bodyY);
+        ctx.rotate(bodyTilt);
+
+        this.drawArm(ctx, -10, -36, lArmAngle, lElbow, true);
+        this.drawLeg(ctx, -8, 2, lLegAngle, lKnee, true);
+        this.drawLeg(ctx, 8, 2, rLegAngle, rKnee, false);
+        this.drawTorso(ctx);
+
+        ctx.save();
+        ctx.translate(0, -44);
+        ctx.rotate(headTilt);
+        this.drawHead(ctx, expr, time);
+        ctx.restore();
+
+        this.drawArm(ctx, 11, -36, rArmAngle, rElbow, false);
+
+        ctx.restore();
+      },
+
+      drawAura(ctx, time, color, isFlying) {
+        ctx.save();
+        ctx.translate(0, -65);
+        if (isFlying) {
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+          ctx.lineWidth = 2.5;
+          for (let i = -2; i <= 2; i++) {
+            const offset = ((time * 450 + i * 70) % 140);
+            ctx.beginPath();
+            ctx.moveTo(-40 - offset, i * 16);
+            ctx.lineTo(-110 - offset, i * 16);
+            ctx.stroke();
+          }
+        }
+        const pulse = 1 + Math.sin(time * 18) * 0.08;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const r = (i % 2 === 0 ? 64 : 46) * pulse;
+          const px = Math.cos(a) * r * 0.85;
+          const py = Math.sin(a) * r * 1.25 - 10;
+          i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      },
+
+      drawLeg(ctx, hipX, hipY, hipAngle, kneeAngle, isBack) {
+        const p = this.palette;
+        ctx.save();
+        ctx.translate(hipX, hipY);
+        ctx.rotate(hipAngle);
+
+        this.limb(ctx, 0, 0, 0, 30, 8.5, 7, isBack ? '#141c2b' : p.pants);
+
+        ctx.translate(0, 30);
+        ctx.rotate(kneeAngle);
+        this.limb(ctx, 0, 0, 0, 28, 7, 5.8, isBack ? '#141c2b' : p.pants);
+
+        ctx.translate(0, 28);
+        ctx.fillStyle = isBack ? '#b91c1c' : p.shoesMain;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-7, -2);
+        ctx.lineTo(14, 1);
+        ctx.quadraticCurveTo(18, 5, 16, 9);
+        ctx.lineTo(-8, 9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = p.shoesSole;
+        ctx.fillRect(-7, 6.5, 22, 2.5);
+        ctx.restore();
+      },
+
+      drawArm(ctx, shX, shY, shAngle, elbowAngle, isBack) {
+        const p = this.palette;
+        ctx.save();
+        ctx.translate(shX, shY);
+        ctx.rotate(shAngle);
+
+        this.limb(ctx, 0, 0, 0, 20, 7.2, 6.2, isBack ? '#090e1a' : p.jacketDark);
+
+        ctx.translate(0, 20);
+        ctx.rotate(elbowAngle);
+        this.limb(ctx, 0, 0, 0, 19, 6, 4.8, isBack ? '#090e1a' : p.jacketDark);
+
+        ctx.translate(0, 20);
+        ctx.fillStyle = isBack ? p.skinShadow : p.skin;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 2, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      },
+
+      drawTorso(ctx) {
+        const p = this.palette;
+        ctx.save();
+        ctx.fillStyle = p.jacketMain;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.3;
+        ctx.beginPath();
+        ctx.moveTo(-14, -42);
+        ctx.lineTo(14, -42);
+        ctx.lineTo(12, 4);
+        ctx.lineTo(-12, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = p.shirtInner;
+        ctx.beginPath();
+        ctx.moveTo(-4, -42);
+        ctx.lineTo(5, -42);
+        ctx.lineTo(3, 3);
+        ctx.lineTo(-2, 3);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = p.jacketDark;
+        ctx.beginPath();
+        ctx.roundRect(-12, -46, 24, 7, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = p.jacketAccent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(6, -32);
+        ctx.lineTo(13, -32);
+        ctx.stroke();
+        ctx.restore();
+      },
+
+      drawHead(ctx, expr, time) {
+        const p = this.palette;
+
+        ctx.fillStyle = p.skinShadow;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(-5, -6, 10, 9);
+        ctx.strokeRect(-5, -6, 10, 9);
+
+        ctx.fillStyle = p.skin;
+        ctx.beginPath();
+        ctx.moveTo(-16, -28);
+        ctx.lineTo(16, -28);
+        ctx.lineTo(15, -13);
+        ctx.quadraticCurveTo(8, -3, 1, -2);
+        ctx.quadraticCurveTo(-9, -3, -15, -13);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(-16, -17, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        const blink = (Math.sin(time * 1.3) > 0.985 && expr !== 'angry');
+        this.drawEyes(ctx, expr, blink);
+        this.drawMouth(ctx, expr, time);
+
+        ctx.fillStyle = p.hair;
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-17, -18);
+        ctx.lineTo(-27, -23);
+        ctx.lineTo(-19, -30);
+        ctx.lineTo(-29, -40);
+        ctx.lineTo(-14, -41);
+        ctx.lineTo(-16, -54);
+        ctx.lineTo(-3, -45);
+        ctx.lineTo(8, -56);
+        ctx.lineTo(11, -43);
+        ctx.lineTo(24, -48);
+        ctx.lineTo(17, -34);
+        ctx.lineTo(25, -27);
+        ctx.lineTo(15, -23);
+        ctx.lineTo(11, -17);
+        ctx.lineTo(6, -24);
+        ctx.lineTo(1, -16);
+        ctx.lineTo(-4, -24);
+        ctx.lineTo(-11, -18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = p.hairHighlight;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-10, -37);
+        ctx.lineTo(-4, -33);
+        ctx.moveTo(4, -38);
+        ctx.lineTo(9, -33);
+        ctx.stroke();
+
+        if (expr === 'angry') {
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(-9, -23); ctx.lineTo(-7, -21); ctx.lineTo(-9, -19);
+          ctx.moveTo(-5, -23); ctx.lineTo(-6, -21); ctx.lineTo(-4, -19);
+          ctx.stroke();
+        }
+      },
+
+      drawEyes(ctx, expr, blink) {
+        const p = this.palette;
+        const eyePositions = [-3, 9];
+
+        eyePositions.forEach((ex, idx) => {
+          ctx.save();
+          ctx.translate(ex, -16);
+          if (blink) {
+            ctx.strokeStyle = p.outline;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(-4, 0);
+            ctx.lineTo(4, 0);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = p.outline;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, idx === 0 ? 4.2 : 3.6, 4.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = expr === 'angry' ? '#dc2626' : '#0f172a';
+            ctx.beginPath();
+            ctx.arc(0.8, 0.2, 2.1, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(0.2, -0.8, 0.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          ctx.strokeStyle = p.outline;
+          ctx.lineWidth = 2.3;
+          ctx.beginPath();
+          if (expr === 'angry' || expr === 'determined') {
+            const tilt = idx === 0 ? 2.5 : -2.5;
+            ctx.moveTo(-4.5, -5.5 - tilt * 0.5);
+            ctx.lineTo(4.5, -5.5 + tilt * 0.5);
+          } else {
+            ctx.moveTo(-4, -6);
+            ctx.lineTo(4, -6.5);
+          }
+          ctx.stroke();
+          ctx.restore();
+        });
+      },
+
+      drawMouth(ctx, expr, time) {
+        const p = this.palette;
+        ctx.save();
+        ctx.translate(3.5, -7);
+        ctx.strokeStyle = p.outline;
+        ctx.lineWidth = 2;
+
+        if (expr === 'angry') {
+          ctx.fillStyle = '#991b1b';
+          ctx.beginPath();
+          ctx.roundRect(-5, -2.5, 10, 5.5, 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-4, -2, 8, 1.8);
+          ctx.fillRect(-4, 0.8, 8, 1.6);
+        } else if (expr === 'talk') {
+          const open = Math.abs(Math.sin(time * 16)) * 4.5 + 1;
+          ctx.fillStyle = '#991b1b';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 4.2, open * 0.65, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (expr === 'determined') {
+          ctx.beginPath();
+          ctx.moveTo(-4, 0);
+          ctx.quadraticCurveTo(0, 2.5, 5, -1);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(-3.5, 0);
+          ctx.quadraticCurveTo(0, 1.5, 4, -0.5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    };
+
+    // Render en Canvas
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function render(ms) {
+      const t = ms * 0.001;
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      GohanRig.draw(ctx, {
+        x: window.innerWidth / 2,
+        y: window.innerHeight / 2 + 80,
+        scale: 1.8,
+        anim: 'idle',
+        time: t
+      });
+      requestAnimationFrame(render);
+    }
+    window.onload = () => requestAnimationFrame(render);
+  </script>
+</body>
+</html>

@@ -1,0 +1,1328 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UCGYGA - Salón de Clase</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      aspect-ratio: 16 / 9;
+      width: min(100vw, calc(100vh * (16 / 9)));
+      height: min(100vh, calc(100vw * (9 / 16)));
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <script>
+    /**
+     * ============================================================================
+     * MAPA OFICIAL UCGYGA: SALÓN DE CLASE (SECUNDARIA FEDERAL ES-2)
+     * Relación de aspecto fija 16:9 (1280 x 720) con escalado uniforme sin deformación.
+     * Uso en escenas:
+     *   SalonMap.setClase('historia'); // 'matematicas' | 'espanol' | 'ingles' | 'historia' | 'ciencias' | 'libre'
+     *   SalonMap.update(dt);
+     *   SalonMap.draw(ctx, { time, clase });
+     *   // ... dibujar personajes (GohanEscolarRig, MarvinRig, ErickRig) ...
+     *   SalonMap.drawForeground(ctx, time); // Mesabancos frontales y mochila para profundidad
+     * Interacción:
+     *   SalonMap.interact(objectId, action, params);
+     * ============================================================================
+     */
+    const SalonMap = {
+      W: 1280,
+      H: 720,
+      outline: '#161925',
+      _viewport: { scale: 1, offsetX: 0, offsetY: 0 },
+
+      // Estado mutable del salón y todos sus objetos interactivos
+      state: {
+        clase: 'matematicas',
+        time: 0,
+        teacherDesk: {
+          id: 'teacherDesk',
+          x: 245, y: 465, w: 235, h: 108,
+          hasPapers: true,
+          coffeeSteam: 1.0,
+          rattle: 0,
+          applePresent: true
+        },
+        chalkboard: {
+          id: 'chalkboard',
+          x: 425, y: 125, w: 470, h: 225,
+          erasedProgress: 0,
+          chalkDust: 0
+        },
+        desks: [
+          // Fila trasera (y = 532)
+          { id: 'desk_0', row: 0, col: 0, x: 430, y: 532, w: 126, h: 92, shake: 0, lidOpen: 0, notebookOpen: true, boletaGrade: null },
+          { id: 'desk_1', row: 0, col: 1, x: 650, y: 532, w: 126, h: 92, shake: 0, lidOpen: 0, notebookOpen: true, boletaGrade: null },
+          { id: 'desk_2', row: 0, col: 2, x: 870, y: 532, w: 126, h: 92, shake: 0, lidOpen: 0, notebookOpen: true, boletaGrade: null },
+          // Fila media (y = 602)
+          { id: 'desk_3', row: 1, col: 0, x: 390, y: 602, w: 138, h: 98, shake: 0, lidOpen: 0, notebookOpen: true, boletaGrade: 10 },
+          { id: 'desk_4', row: 1, col: 1, x: 630, y: 602, w: 138, h: 98, shake: 0, lidOpen: 0, notebookOpen: true, boletaGrade: 5 },
+          { id: 'desk_5', row: 1, col: 2, x: 870, y: 602, w: 138, h: 98, shake: 0, lidOpen: 0, notebookOpen: false, boletaGrade: null },
+          // Fila frontal (y = 678)
+          { id: 'desk_6', row: 2, col: 0, x: 345, y: 678, w: 150, h: 105, shake: 0, lidOpen: 0, notebookOpen: true, boletaGrade: null },
+          { id: 'desk_7', row: 2, col: 1, x: 610, y: 678, w: 150, h: 105, shake: 0, lidOpen: 0, notebookOpen: true, boletaGrade: null },
+          { id: 'desk_8', row: 2, col: 2, x: 875, y: 678, w: 150, h: 105, shake: 0, lidOpen: 0, notebookOpen: false, boletaGrade: null }
+        ],
+        backpack: {
+          id: 'backpack',
+          x: 722, y: 615, w: 38, h: 42,
+          vx: 0, vy: 0, rot: 0,
+          zipOpen: false,
+          thrown: false,
+          heldBy: null,
+          destroyed: false
+        },
+        door: {
+          id: 'door',
+          x: 56, y: 175, w: 118, h: 318,
+          openAngle: 0,
+          targetOpen: 0,
+          knockShake: 0
+        },
+        windows: {
+          id: 'windows',
+          x: 1075, y: 110, w: 165, h: 265,
+          blindsOpen: 1.0,
+          targetBlinds: 1.0
+        },
+        clock: {
+          id: 'clock',
+          x: 660, y: 64, r: 32,
+          minutes: 45,
+          hours: 10,
+          fastForward: false
+        },
+        trashCan: {
+          id: 'trashCan',
+          x: 196, y: 492, w: 36, h: 46,
+          paperBalls: 4,
+          tipped: false,
+          angle: 0
+        },
+        bookshelf: {
+          id: 'bookshelf',
+          x: 945, y: 215, w: 98, h: 265,
+          globeSpin: 0.4,
+          globeSpeed: 0.6
+        }
+      },
+
+      // Normaliza nombres de materia con o sin acentos / mayúsculas
+      setClase(nombreClase) {
+        if (!nombreClase) return this.state.clase;
+        const clean = String(nombreClase)
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .trim();
+
+        const aliases = {
+          mate: 'matematicas',
+          matematicas: 'matematicas',
+          math: 'matematicas',
+          esp: 'espanol',
+          espanol: 'espanol',
+          lectura: 'espanol',
+          ing: 'ingles',
+          ingles: 'ingles',
+          english: 'ingles',
+          hist: 'historia',
+          historia: 'historia',
+          civica: 'historia',
+          cien: 'ciencias',
+          ciencias: 'ciencias',
+          quimica: 'ciencias',
+          biologia: 'ciencias',
+          fisica: 'ciencias',
+          libre: 'libre',
+          receso: 'libre'
+        };
+
+        this.state.clase = aliases[clean] || 'matematicas';
+        this.state.chalkboard.erasedProgress = 0;
+        return this.state.clase;
+      },
+
+      // API de interacción para personajes y eventos de escena
+      interact(objectId, action, params = {}) {
+        const s = this.state;
+
+        if (objectId === 'teacherDesk') {
+          if (action === 'slam' || action === 'hit') {
+            s.teacherDesk.rattle = 1.0;
+            s.teacherDesk.coffeeSteam = 1.5;
+          } else if (action === 'takePapers') {
+            s.teacherDesk.hasPapers = false;
+          } else if (action === 'putPapers') {
+            s.teacherDesk.hasPapers = true;
+          } else if (action === 'takeApple') {
+            s.teacherDesk.applePresent = false;
+          }
+          return s.teacherDesk;
+        }
+
+        if (objectId === 'chalkboard') {
+          if (action === 'erase') {
+            s.chalkboard.erasedProgress = Math.min(1, s.chalkboard.erasedProgress + (params.amount ?? 0.35));
+            s.chalkboard.chalkDust = 1.0;
+          } else if (action === 'restore' || action === 'write') {
+            s.chalkboard.erasedProgress = 0;
+          }
+          return s.chalkboard;
+        }
+
+        if (objectId && objectId.startsWith('desk')) {
+          const desk = s.desks.find(d => d.id === objectId) || s.desks[params.index ?? 4];
+          if (!desk) return null;
+          if (action === 'slam' || action === 'shake') desk.shake = 1.0;
+          else if (action === 'openLid') desk.lidOpen = desk.lidOpen > 0.5 ? 0 : 1;
+          else if (action === 'toggleNotebook') desk.notebookOpen = !desk.notebookOpen;
+          else if (action === 'setBoleta') desk.boletaGrade = params.grade ?? 5;
+          return desk;
+        }
+
+        if (objectId === 'backpack') {
+          const bp = s.backpack;
+          if (action === 'open' || action === 'zip') bp.zipOpen = !bp.zipOpen;
+          else if (action === 'grab') { bp.heldBy = params.who || 'Gohan'; bp.thrown = false; bp.vx = 0; bp.vy = 0; }
+          else if (action === 'throw') {
+            bp.heldBy = null;
+            bp.thrown = true;
+            bp.vx = params.vx ?? 420;
+            bp.vy = params.vy ?? -460;
+          } else if (action === 'destroy') {
+            bp.destroyed = true;
+            bp.zipOpen = true;
+          } else if (action === 'reset') {
+            bp.x = 722; bp.y = 615; bp.vx = 0; bp.vy = 0; bp.rot = 0;
+            bp.zipOpen = false; bp.thrown = false; bp.heldBy = null; bp.destroyed = false;
+          }
+          return bp;
+        }
+
+        if (objectId === 'door') {
+          if (action === 'open') s.door.targetOpen = 1.0;
+          else if (action === 'close') s.door.targetOpen = 0.0;
+          else if (action === 'toggle') s.door.targetOpen = s.door.targetOpen > 0.5 ? 0 : 1;
+          else if (action === 'knock' || action === 'slam') {
+            s.door.knockShake = 1.0;
+            if (action === 'slam') s.door.targetOpen = 1.0;
+          }
+          return s.door;
+        }
+
+        if (objectId === 'windows') {
+          if (action === 'open') s.windows.targetBlinds = 1.0;
+          else if (action === 'close') s.windows.targetBlinds = 0.15;
+          else if (action === 'toggle') s.windows.targetBlinds = s.windows.targetBlinds > 0.5 ? 0.15 : 1.0;
+          return s.windows;
+        }
+
+        if (objectId === 'clock') {
+          if (action === 'fastForward') s.clock.fastForward = params.enabled ?? !s.clock.fastForward;
+          else if (action === 'setTime') {
+            if (params.hours !== undefined) s.clock.hours = params.hours;
+            if (params.minutes !== undefined) s.clock.minutes = params.minutes;
+          }
+          return s.clock;
+        }
+
+        if (objectId === 'trashCan') {
+          if (action === 'throwPaper') s.trashCan.paperBalls = Math.min(12, s.trashCan.paperBalls + 1);
+          else if (action === 'kick') s.trashCan.tipped = true;
+          else if (action === 'restore') { s.trashCan.tipped = false; s.trashCan.angle = 0; }
+          return s.trashCan;
+        }
+
+        if (objectId === 'bookshelf') {
+          if (action === 'spinGlobe') s.bookshelf.globeSpeed = params.speed ?? 9.5;
+          return s.bookshelf;
+        }
+
+        return null;
+      },
+
+      // Actualización física y temporal
+      update(dt = 0.016) {
+        const d = Math.min(dt, 0.05);
+        const s = this.state;
+        s.time += d;
+
+        // Escritorio y pizarrón
+        s.teacherDesk.rattle = Math.max(0, s.teacherDesk.rattle - d * 4.5);
+        s.chalkboard.chalkDust = Math.max(0, s.chalkboard.chalkDust - d * 1.8);
+
+        // Mesabancos
+        for (let i = 0; i < s.desks.length; i++) {
+          s.desks[i].shake = Math.max(0, s.desks[i].shake - d * 5);
+        }
+
+        // Mochila de Erick
+        const bp = s.backpack;
+        if (!bp.heldBy && (bp.thrown || Math.abs(bp.vx) > 0.5 || Math.abs(bp.vy) > 0.5 || bp.y < 615)) {
+          bp.x += bp.vx * d;
+          bp.y += bp.vy * d;
+          bp.vy += 980 * d;
+          bp.rot += bp.vx * 0.016 * d;
+          if (bp.y >= 615) {
+            bp.y = 615;
+            bp.vy = -bp.vy * 0.36;
+            bp.vx *= 0.72;
+            bp.rot = 0;
+            if (Math.abs(bp.vy) < 18) {
+              bp.vy = 0;
+              bp.thrown = false;
+            }
+          }
+          if (bp.x < 75 || bp.x > 1205) {
+            bp.vx *= -0.65;
+            bp.x = Math.max(75, Math.min(1205, bp.x));
+          }
+        }
+
+        // Puerta y persianas
+        s.door.openAngle += (s.door.targetOpen - s.door.openAngle) * Math.min(1, d * 8);
+        s.door.knockShake = Math.max(0, s.door.knockShake - d * 5);
+        s.windows.blindsOpen += (s.windows.targetBlinds - s.windows.blindsOpen) * Math.min(1, d * 6);
+
+        // Reloj de pared
+        const minSpeed = s.clock.fastForward ? 18 : 0.25;
+        s.clock.minutes += d * minSpeed;
+        if (s.clock.minutes >= 60) {
+          s.clock.minutes -= 60;
+          s.clock.hours = (s.clock.hours % 12) + 1;
+        }
+
+        // Bote de basura
+        if (s.trashCan.tipped) {
+          s.trashCan.angle = Math.min(Math.PI * 0.48, s.trashCan.angle + d * 6.5);
+        }
+
+        // Globo terráqueo
+        s.bookshelf.globeSpin += s.bookshelf.globeSpeed * d;
+        s.bookshelf.globeSpeed += (0.6 - s.bookshelf.globeSpeed) * Math.min(1, d * 1.5);
+      },
+
+      // Conversiones entre mundo virtual 1280x720 y pantalla real
+      _computeViewport(width, height) {
+        const scale = Math.min(width / this.W, height / this.H);
+        const offsetX = (width - this.W * scale) * 0.5;
+        const offsetY = (height - this.H * scale) * 0.5;
+        this._viewport = { scale, offsetX, offsetY };
+        return this._viewport;
+      },
+
+      worldToScreen(wx, wy, width = this.W, height = this.H) {
+        const { scale, offsetX, offsetY } = this._computeViewport(width, height);
+        return { x: offsetX + wx * scale, y: offsetY + wy * scale };
+      },
+
+      screenToWorld(sx, sy, width = this.W, height = this.H) {
+        const { scale, offsetX, offsetY } = this._computeViewport(width, height);
+        return { x: (sx - offsetX) / scale, y: (sy - offsetY) / scale };
+      },
+
+      _beginWorld(ctx, opts = {}) {
+        const cw = opts.width || (ctx.canvas ? ctx.canvas.clientWidth || this.W : this.W);
+        const ch = opts.height || (ctx.canvas ? ctx.canvas.clientHeight || this.H : this.H);
+        const { scale, offsetX, offsetY } = this._computeViewport(cw, ch);
+
+        ctx.save();
+        ctx.translate(offsetX, offsetY);
+        ctx.scale(scale, scale);
+
+        if (opts.camera) {
+          const z = opts.camera.zoom || 1;
+          const cx = opts.camera.x || 0;
+          const cy = opts.camera.y || 0;
+          ctx.translate(this.W * 0.5, this.H * 0.5);
+          ctx.scale(z, z);
+          ctx.translate(-this.W * 0.5 - cx, -this.H * 0.5 - cy);
+        }
+      },
+
+      // ========================================================================
+      // RENDER PRINCIPAL DEL SALÓN (Paredes, piso, ventanas, pizarrón dinámico,
+      // láminas por materia, escritorio del profe y mesabancos)
+      // ========================================================================
+      draw(ctx, opts = {}) {
+        if (opts.clase) this.setClase(opts.clase);
+        const time = opts.time !== undefined ? opts.time : this.state.time;
+        const clase = this.state.clase;
+
+        this._beginWorld(ctx, opts);
+
+        this._drawRoomArchitecture(ctx);
+        this._drawWindows(ctx, time);
+        this._drawDoor(ctx);
+        this._drawClock(ctx);
+        this._drawSubjectPosters(ctx, clase);
+        this._drawChalkboard(ctx, clase, time);
+        this._drawBookshelf(ctx, clase);
+        this._drawTrashCan(ctx);
+        this._drawTeacherDesk(ctx, clase, time);
+        this._drawDesksLayer(ctx, [0, 1]);
+
+        if (!opts.splitForeground) {
+          this._drawDesksLayer(ctx, [2]);
+          this._drawBackpack(ctx, time);
+          this._drawSunbeams(ctx);
+        }
+
+        ctx.restore();
+      },
+
+      // Capa de primer plano opcional para que personajes puedan sentarse detrás
+      drawForeground(ctx, opts = {}) {
+        const time = opts.time !== undefined ? opts.time : this.state.time;
+        this._beginWorld(ctx, opts);
+        this._drawDesksLayer(ctx, [2]);
+        this._drawBackpack(ctx, time);
+        this._drawSunbeams(ctx);
+        ctx.restore();
+      },
+
+      // 1. Arquitectura base: techo, muro bicolor escolar y piso de loseta
+      _drawRoomArchitecture(ctx) {
+        // Techo acústico claro
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(0, 0, 1280, 46);
+
+        // Lámparas fluorescentes de techo
+        [340, 940].forEach(lx => {
+          ctx.fillStyle = '#cbd5e1';
+          ctx.strokeStyle = this.outline;
+          ctx.lineWidth = 2;
+          ctx.fillRect(lx - 85, 10, 170, 14);
+          ctx.strokeRect(lx - 85, 10, 170, 14);
+          ctx.fillStyle = '#fef9c3';
+          ctx.fillRect(lx - 78, 15, 156, 7);
+        });
+
+        // Pared superior crema escolar
+        ctx.fillStyle = '#f8f5ec';
+        ctx.fillRect(0, 46, 1280, 294);
+
+        // Guardapolvo / zócalo inferior gris-azulado institucional
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(0, 340, 1280, 152);
+
+        // Moldura divisoria roja institucional
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(0, 334, 1280, 8);
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 334); ctx.lineTo(1280, 334);
+        ctx.moveTo(0, 342); ctx.lineTo(1280, 342);
+        ctx.stroke();
+
+        // Piso de loseta escolar en perspectiva
+        const floorGrad = ctx.createLinearGradient(0, 492, 0, 720);
+        floorGrad.addColorStop(0, '#cbd5e1');
+        floorGrad.addColorStop(1, '#94a3b8');
+        ctx.fillStyle = floorGrad;
+        ctx.fillRect(0, 492, 1280, 228);
+
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(0, 492);
+        ctx.lineTo(1280, 492);
+        ctx.stroke();
+
+        // Cuadrícula en perspectiva del piso
+        ctx.strokeStyle = 'rgba(71, 85, 105, 0.28)';
+        ctx.lineWidth = 1.5;
+        for (let i = -3; i <= 11; i++) {
+          const topX = 110 + i * 105;
+          const botX = -140 + i * 155;
+          ctx.beginPath();
+          ctx.moveTo(topX, 492);
+          ctx.lineTo(botX, 720);
+          ctx.stroke();
+        }
+        [542, 602, 668].forEach(fy => {
+          ctx.beginPath();
+          ctx.moveTo(0, fy);
+          ctx.lineTo(1280, fy);
+          ctx.stroke();
+        });
+      },
+
+      // 2. Ventanas grandes a la derecha con patio exterior y persianas
+      _drawWindows(ctx, time) {
+        const w = this.state.windows;
+        ctx.save();
+
+        // Marco exterior
+        ctx.fillStyle = '#475569';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.4;
+        ctx.fillRect(w.x - 8, w.y - 8, w.w + 16, w.h + 16);
+        ctx.strokeRect(w.x - 8, w.y - 8, w.w + 16, w.h + 16);
+
+        // Cristal con cielo, nube y árbol del patio
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(w.x, w.y, w.w, w.h);
+        ctx.clip();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(w.x, w.y, w.w, w.h);
+
+        // Nube pasando
+        const cx = w.x + ((time * 12) % (w.w + 80)) - 40;
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath();
+        ctx.arc(cx, w.y + 52, 18, 0, Math.PI * 2);
+        ctx.arc(cx + 16, w.y + 48, 22, 0, Math.PI * 2);
+        ctx.arc(cx + 34, w.y + 52, 16, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Copa de árbol del patio
+        ctx.fillStyle = '#16a34a';
+        ctx.beginPath();
+        ctx.arc(w.x + 115, w.y + 215, 58, 0, Math.PI * 2);
+        ctx.arc(w.x + 65, w.y + 235, 44, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Persianas interactivas
+        const blindH = w.h * (1 - w.blindsOpen * 0.88);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(w.x, w.y, w.w, blindH);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.5;
+        for (let sy = w.y + 8; sy < w.y + blindH; sy += 10) {
+          ctx.beginPath();
+          ctx.moveTo(w.x, sy);
+          ctx.lineTo(w.x + w.w, sy);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Divisiones de aluminio de la ventana
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(w.x + w.w * 0.5, w.y);
+        ctx.lineTo(w.x + w.w * 0.5, w.y + w.h);
+        ctx.moveTo(w.x, w.y + w.h * 0.52);
+        ctx.lineTo(w.x + w.w, w.y + w.h * 0.52);
+        ctx.stroke();
+
+        ctx.restore();
+      },
+
+      // 3. Puerta del salón a la izquierda
+      _drawDoor(ctx) {
+        const d = this.state.door;
+        const jitter = Math.sin(d.knockShake * 40) * d.knockShake * 3;
+
+        ctx.save();
+        ctx.translate(d.x + jitter, d.y);
+
+        // Marco de puerta
+        ctx.fillStyle = '#64748b';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.4;
+        ctx.fillRect(-8, -8, d.w + 16, d.h + 8);
+        ctx.strokeRect(-8, -8, d.w + 16, d.h + 8);
+
+        // Interior del pasillo cuando se abre
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(0, 0, d.w, d.h);
+        if (d.openAngle > 0.05) {
+          ctx.fillStyle = '#bae6fd';
+          ctx.fillRect(4, 4, d.w - 8, d.h - 4);
+        }
+
+        // Hoja de puerta abatible
+        const leafW = d.w * (1 - d.openAngle * 0.78);
+        ctx.fillStyle = '#b91c1c';
+        ctx.fillRect(0, 0, leafW, d.h);
+        ctx.strokeRect(0, 0, leafW, d.h);
+
+        // Ventanilla superior de la puerta
+        if (leafW > 32) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(14, 22, leafW - 28, 78);
+          ctx.strokeRect(14, 22, leafW - 28, 78);
+        }
+
+        // Perilla dorada
+        if (leafW > 18) {
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.arc(leafW - 14, d.h * 0.55, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      },
+
+      // 4. Reloj de pared arriba del pizarrón
+      _drawClock(ctx) {
+        const c = this.state.clock;
+        ctx.save();
+        ctx.translate(c.x, c.y);
+
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, c.r + 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, c.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Marcas de horas
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * (c.r - 6), Math.sin(a) * (c.r - 6));
+          ctx.lineTo(Math.cos(a) * (c.r - 2), Math.sin(a) * (c.r - 2));
+          ctx.stroke();
+        }
+
+        // Manecilla de hora
+        const hAng = ((c.hours % 12) + c.minutes / 60) * (Math.PI / 6) - Math.PI / 2;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(hAng) * (c.r * 0.52), Math.sin(hAng) * (c.r * 0.52));
+        ctx.stroke();
+
+        // Manecilla de minutos
+        const mAng = (c.minutes / 60) * Math.PI * 2 - Math.PI / 2;
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(mAng) * (c.r * 0.78), Math.sin(mAng) * (c.r * 0.78));
+        ctx.stroke();
+
+        ctx.restore();
+      },
+
+      // 5. Láminas didácticas en paredes que cambian automáticamente según la materia
+      _drawSubjectPosters(ctx, clase) {
+        // Lámina izquierda (x: 215..385, y: 120..265)
+        this._drawPosterFrame(ctx, 215, 120, 170, 145, (g, w, h) => {
+          if (clase === 'matematicas') {
+            g.fillStyle = '#eff6ff';
+            g.fillRect(0, 0, w, h);
+            // Sólidos geométricos: cubo, esfera y triángulo rectángulo
+            g.strokeStyle = '#1d4ed8';
+            g.lineWidth = 2.5;
+            g.strokeRect(22, 34, 42, 42);
+            g.strokeRect(34, 22, 42, 42);
+            g.beginPath();
+            g.moveTo(22, 34); g.lineTo(34, 22);
+            g.moveTo(64, 34); g.lineTo(76, 22);
+            g.moveTo(64, 76); g.lineTo(76, 64);
+            g.stroke();
+
+            // Triángulo Pitágoras
+            g.fillStyle = 'rgba(220, 38, 38, 0.2)';
+            g.strokeStyle = '#dc2626';
+            g.beginPath();
+            g.moveTo(102, 118);
+            g.lineTo(148, 118);
+            g.lineTo(102, 44);
+            g.closePath();
+            g.fill();
+            g.stroke();
+          } else if (clase === 'espanol') {
+            g.fillStyle = '#fefce8';
+            g.fillRect(0, 0, w, h);
+            // Libro abierto + pluma
+            g.fillStyle = '#ffffff';
+            g.strokeStyle = '#b45309';
+            g.lineWidth = 2.4;
+            g.beginPath();
+            g.moveTo(85, 42);
+            g.quadraticCurveTo(52, 30, 22, 42);
+            g.lineTo(22, 112);
+            g.quadraticCurveTo(52, 100, 85, 112);
+            g.quadraticCurveTo(118, 100, 148, 112);
+            g.lineTo(148, 42);
+            g.quadraticCurveTo(118, 30, 85, 42);
+            g.closePath();
+            g.fill();
+            g.stroke();
+            g.beginPath(); g.moveTo(85, 42); g.lineTo(85, 112); g.stroke();
+          } else if (clase === 'ingles') {
+            g.fillStyle = '#f0f9ff';
+            g.fillRect(0, 0, w, h);
+            // Banderas estilizadas UK / USA
+            g.fillStyle = '#1e3a8a';
+            g.fillRect(18, 24, 134, 42);
+            g.strokeStyle = '#ffffff';
+            g.lineWidth = 6;
+            g.beginPath();
+            g.moveTo(18, 24); g.lineTo(152, 66);
+            g.moveTo(152, 24); g.lineTo(18, 66);
+            g.stroke();
+            g.strokeStyle = '#dc2626';
+            g.lineWidth = 3;
+            g.stroke();
+
+            g.fillStyle = '#dc2626';
+            g.fillRect(18, 80, 134, 42);
+            g.fillStyle = '#ffffff';
+            g.fillRect(18, 88, 134, 7);
+            g.fillRect(18, 103, 134, 7);
+            g.fillStyle = '#1e3a8a';
+            g.fillRect(18, 80, 56, 24);
+          } else if (clase === 'historia') {
+            g.fillStyle = '#fffbeb';
+            g.fillRect(0, 0, w, h);
+            // Bandera de México / Escudo histórico
+            g.fillStyle = '#15803d'; g.fillRect(20, 26, 43, 92);
+            g.fillStyle = '#ffffff'; g.fillRect(63, 26, 44, 92);
+            g.fillStyle = '#dc2626'; g.fillRect(107, 26, 43, 92);
+            g.fillStyle = '#a16207';
+            g.beginPath(); g.arc(85, 72, 12, 0, Math.PI * 2); g.fill();
+          } else if (clase === 'ciencias') {
+            g.fillStyle = '#ecfdf5';
+            g.fillRect(0, 0, w, h);
+            // Átomo orbital
+            g.strokeStyle = '#059669';
+            g.lineWidth = 2.2;
+            for (let a = 0; a < 3; a++) {
+              g.save();
+              g.translate(85, 72);
+              g.rotate((a * Math.PI) / 3);
+              g.beginPath();
+              g.ellipse(0, 0, 52, 18, 0, 0, Math.PI * 2);
+              g.stroke();
+              g.restore();
+            }
+            g.fillStyle = '#dc2626';
+            g.beginPath(); g.arc(85, 72, 8, 0, Math.PI * 2); g.fill();
+          } else {
+            // Hora libre: póster de balón y rayo
+            g.fillStyle = '#fef2f2';
+            g.fillRect(0, 0, w, h);
+            g.fillStyle = '#facc15';
+            g.beginPath();
+            g.moveTo(95, 20); g.lineTo(62, 74); g.lineTo(86, 74);
+            g.lineTo(72, 124); g.lineTo(114, 66); g.lineTo(88, 66);
+            g.closePath();
+            g.fill();
+          }
+        });
+
+        // Lámina derecha junto al librero (x: 932..1048, y: 110..195)
+        this._drawPosterFrame(ctx, 932, 110, 116, 86, (g, w, h) => {
+          g.fillStyle = '#ffffff';
+          g.fillRect(0, 0, w, h);
+          const accent = clase === 'matematicas' ? '#2563eb' :
+                         clase === 'espanol' ? '#d97706' :
+                         clase === 'ingles' ? '#dc2626' :
+                         clase === 'historia' ? '#15803d' : '#059669';
+          g.fillStyle = accent;
+          g.fillRect(0, 0, w, 18);
+          g.fillStyle = '#cbd5e1';
+          for (let r = 0; r < 4; r++) {
+            g.fillRect(14, 28 + r * 13, w - 28, 6);
+          }
+        });
+      },
+
+      _drawPosterFrame(ctx, x, y, w, h, contentFn) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = 'rgba(0,0,0,0.12)';
+        ctx.fillRect(4, 4, w, h);
+        contentFn(ctx, w, h);
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(0, 0, w, h);
+        // Chinchetas rojas
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.arc(8, 8, 3, 0, Math.PI * 2);
+        ctx.arc(w - 8, 8, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      },
+
+      // 6. Pizarrón central con contenido dinámico por clase y estado de borrado
+      _drawChalkboard(ctx, clase, time) {
+        const cb = this.state.chalkboard;
+        ctx.save();
+        ctx.translate(cb.x, cb.y);
+
+        // Marco de aluminio / madera del pizarrón
+        ctx.fillStyle = '#94a3b8';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.6;
+        ctx.fillRect(-10, -10, cb.w + 20, cb.h + 24);
+        ctx.strokeRect(-10, -10, cb.w + 20, cb.h + 24);
+
+        // Superficie verde oscuro del pizarrón
+        ctx.fillStyle = '#14532d';
+        ctx.fillRect(0, 0, cb.w, cb.h);
+        ctx.strokeRect(0, 0, cb.w, cb.h);
+
+        // Contenido en gis blanco/amarillo/azul según la materia activa
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, cb.w, cb.h);
+        ctx.clip();
+
+        ctx.globalAlpha = Math.max(0.08, 1 - cb.erasedProgress);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        if (clase === 'matematicas') {
+          // Ejes cartesianos + parábola + fórmula cuadrática + ángulo
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+          ctx.lineWidth = 2.5;
+          // Plano cartesiano a la derecha
+          ctx.beginPath();
+          ctx.moveTo(340, 26); ctx.lineTo(340, 196);
+          ctx.moveTo(255, 130); ctx.lineTo(435, 130);
+          ctx.stroke();
+
+          // Parábola y = x^2
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          for (let px = -55; px <= 55; px += 5) {
+            const sx = 340 + px;
+            const sy = 130 - (px * px) * 0.032;
+            px === -55 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy);
+          }
+          ctx.stroke();
+
+          // Ecuaciones en gis
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 22px "Comic Sans MS", cursive, sans-serif';
+          ctx.fillText('a² + b² = c²', 28, 46);
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fillText('3x + 5 = 20  →  x = 5', 28, 92);
+          ctx.fillStyle = '#fde047';
+          ctx.fillText('A = π · r²', 28, 142);
+          ctx.strokeStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(185, 134, 24, 0, Math.PI * 2);
+          ctx.moveTo(185, 134); ctx.lineTo(209, 134);
+          ctx.stroke();
+        } else if (clase === 'espanol') {
+          // Estructura de oración (Sujeto / Verbo / Predicado) + acentos
+          ctx.font = 'bold 21px "Comic Sans MS", cursive, sans-serif';
+          ctx.fillStyle = '#fde047';
+          ctx.fillText('ESPAÑOL · ORACIÓN SIMPLE', 26, 40);
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText('Gohan     voló     hasta China.', 34, 92);
+
+          // Llaves de análisis sintáctico
+          ctx.strokeStyle = '#7dd3fc';
+          ctx.lineWidth = 2.4;
+          ctx.strokeRect(28, 66, 76, 36);
+          ctx.strokeStyle = '#fca5a5';
+          ctx.strokeRect(114, 66, 66, 36);
+          ctx.strokeStyle = '#86efac';
+          ctx.strokeRect(190, 66, 146, 36);
+
+          ctx.font = 'bold 16px "Comic Sans MS", cursive, sans-serif';
+          ctx.fillStyle = '#7dd3fc'; ctx.fillText('Sujeto', 40, 122);
+          ctx.fillStyle = '#fca5a5'; ctx.fillText('Verbo', 124, 122);
+          ctx.fillStyle = '#86efac'; ctx.fillText('Predicado', 222, 122);
+
+          ctx.fillStyle = '#fde047';
+          ctx.fillText('Agudas · Graves · Esdrújulas', 28, 174);
+        } else if (clase === 'ingles') {
+          // Verb To Be / Simple Past
+          ctx.font = 'bold 21px "Comic Sans MS", cursive, sans-serif';
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fillText('ENGLISH · PAST SIMPLE', 26, 40);
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText('Present          Past', 36, 80);
+          ctx.fillStyle = '#fde047';
+          ctx.fillText('go        →      went', 36, 114);
+          ctx.fillText('fly       →      flew', 36, 146);
+          ctx.fillText('run       →      ran', 36, 178);
+
+          // Cuadro de pronombres a la derecha
+          ctx.strokeStyle = '#fca5a5';
+          ctx.lineWidth = 2.2;
+          ctx.strokeRect(268, 56, 172, 134);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 18px "Comic Sans MS", cursive, sans-serif';
+          ctx.fillText('I / He / She: was', 280, 92);
+          ctx.fillText('You / We / They:', 280, 130);
+          ctx.fillStyle = '#86efac';
+          ctx.fillText('were', 332, 162);
+        } else if (clase === 'historia') {
+          // Línea del tiempo de México
+          ctx.font = 'bold 21px "Comic Sans MS", cursive, sans-serif';
+          ctx.fillStyle = '#fde047';
+          ctx.fillText('HISTORIA DE MÉXICO', 26, 40);
+
+          // Línea horizontal con nodos
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(45, 115);
+          ctx.lineTo(425, 115);
+          ctx.stroke();
+
+          const events = [
+            { x: 75, year: '1521', label: 'Tenochtitlan', col: '#fca5a5' },
+            { x: 225, year: '1810', label: 'Independencia', col: '#86efac' },
+            { x: 375, year: '1910', label: 'Revolución', col: '#7dd3fc' }
+          ];
+          ctx.font = 'bold 16px "Comic Sans MS", cursive, sans-serif';
+          events.forEach(ev => {
+            ctx.fillStyle = ev.col;
+            ctx.beginPath();
+            ctx.arc(ev.x, 115, 8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillText(ev.year, ev.x - 22, 92);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(ev.label, ev.x - 46, 152);
+          });
+        } else if (clase === 'ciencias') {
+          // Fórmula química H2O + CO2 + célula
+          ctx.font = 'bold 21px "Comic Sans MS", cursive, sans-serif';
+          ctx.fillStyle = '#86efac';
+          ctx.fillText('CIENCIAS · QUÍMICA Y BIOLOGÍA', 26, 40);
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText('6CO₂ + 6H₂O  →  C₆H₁₂O₆ + 6O₂', 28, 92);
+
+          // Molécula de agua dibujada
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(115, 162); ctx.lineTo(155, 134); ctx.lineTo(195, 162);
+          ctx.stroke();
+          ctx.fillStyle = '#fca5a5';
+          ctx.beginPath(); ctx.arc(155, 134, 14, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#7dd3fc';
+          ctx.beginPath(); ctx.arc(115, 162, 9, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(195, 162, 9, 0, Math.PI * 2); ctx.fill();
+        } else {
+          // Hora libre: dibujos de cohete, planeta y caricaturas en gis
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 2.6;
+          // Cohete a Marte
+          ctx.beginPath();
+          ctx.moveTo(130, 52);
+          ctx.quadraticCurveTo(152, 85, 146, 135);
+          ctx.lineTo(114, 135);
+          ctx.quadraticCurveTo(108, 85, 130, 52);
+          ctx.stroke();
+          // Planeta con anillo
+          ctx.strokeStyle = '#7dd3fc';
+          ctx.beginPath(); ctx.arc(325, 112, 28, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.ellipse(325, 112, 54, 14, -0.25, 0, Math.PI * 2); ctx.stroke();
+        }
+
+        ctx.restore();
+
+        // Repisa inferior del pizarrón con gises y borrador
+        ctx.fillStyle = '#cbd5e1';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+        ctx.fillRect(-6, cb.h, cb.w + 12, 12);
+        ctx.strokeRect(-6, cb.h, cb.w + 12, 12);
+
+        // Borrador y gises
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(58, cb.h - 9, 34, 9);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(58, cb.h - 12, 34, 3);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(108, cb.h - 5, 18, 4);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(132, cb.h - 5, 16, 4);
+
+        // Polvo de gis al borrar
+        if (cb.chalkDust > 0.05) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${cb.chalkDust * 0.45})`;
+          for (let i = 0; i < 6; i++) {
+            ctx.beginPath();
+            ctx.arc(85 + i * 55, 95 + Math.sin(time * 9 + i) * 28, 16, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      },
+
+      // 7. Librero lateral con libros SEP y globo terráqueo
+      _drawBookshelf(ctx, clase) {
+        const bs = this.state.bookshelf;
+        ctx.save();
+        ctx.translate(bs.x, bs.y);
+
+        // Mueble de madera
+        ctx.fillStyle = '#92400e';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(0, 0, bs.w, bs.h);
+        ctx.strokeRect(0, 0, bs.w, bs.h);
+
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(6, 6, bs.w - 12, bs.h - 12);
+
+        // Repisas y libros de colores
+        const bookColors = ['#dc2626', '#2563eb', '#16a34a', '#eab308', '#9333ea', '#0284c7'];
+        [68, 134, 200].forEach((sy, rowIdx) => {
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(4, sy, bs.w - 8, 8);
+          ctx.strokeRect(4, sy, bs.w - 8, 8);
+
+          for (let b = 0; b < 6; b++) {
+            const bx = 10 + b * 13;
+            const bh = 38 + ((b + rowIdx) % 3) * 6;
+            ctx.fillStyle = bookColors[(b + rowIdx * 2) % bookColors.length];
+            ctx.fillRect(bx, sy - bh, 11, bh);
+            ctx.strokeRect(bx, sy - bh, 11, bh);
+          }
+        });
+
+        // Globo terráqueo interactivo encima del librero
+        ctx.save();
+        ctx.translate(bs.w * 0.5, -24);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-14, 18, 28, 6);
+        ctx.strokeRect(-14, 18, 28, 6);
+
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath();
+        ctx.arc(0, 0, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Continentes rotando
+        const offset = Math.sin(bs.globeSpin) * 7;
+        ctx.fillStyle = clase === 'historia' ? '#facc15' : '#22c55e';
+        ctx.beginPath();
+        ctx.ellipse(offset - 3, -3, 6, 9, 0.3, 0, Math.PI * 2);
+        ctx.ellipse(offset + 6, 5, 4, 6, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.restore();
+      },
+
+      // 8. Bote de basura junto al escritorio
+      _drawTrashCan(ctx) {
+        const tc = this.state.trashCan;
+        ctx.save();
+        ctx.translate(tc.x, tc.y);
+        ctx.rotate(tc.angle);
+
+        ctx.fillStyle = '#475569';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-16, -42);
+        ctx.lineTo(16, -42);
+        ctx.lineTo(13, 0);
+        ctx.lineTo(-13, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Bolitas de papel asomando
+        if (tc.paperBalls > 0) {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(-5, -42, 6, 0, Math.PI * 2);
+          ctx.arc(5, -43, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      },
+
+      // 9. Escritorio del maestro
+      _drawTeacherDesk(ctx, clase, time) {
+        const td = this.state.teacherDesk;
+        const jx = Math.sin(td.rattle * 36) * td.rattle * 3;
+        const jy = Math.abs(Math.cos(td.rattle * 36)) * td.rattle * -2;
+
+        ctx.save();
+        ctx.translate(td.x + jx, td.y + jy);
+
+        // Sombra en el suelo
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(0, 48, td.w * 0.52, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const hw = td.w * 0.5;
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.3;
+
+        // Frente y cajonera de madera
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(-hw + 12, -38, td.w - 24, 82);
+        ctx.strokeRect(-hw + 12, -38, td.w - 24, 82);
+
+        // Cajones laterales
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(hw - 72, -32, 54, 34);
+        ctx.strokeRect(hw - 72, -32, 54, 34);
+        ctx.fillRect(hw - 72, 4, 54, 34);
+        ctx.strokeRect(hw - 72, 4, 54, 34);
+
+        // Cubierta superior
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(-hw, -48, td.w, 12);
+        ctx.strokeRect(-hw, -48, td.w, 12);
+
+        // Pila de exámenes / boletas
+        if (td.hasPapers) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-hw + 22, -55, 48, 7);
+          ctx.strokeRect(-hw + 22, -55, 48, 7);
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(-hw + 26, -60, 44, 6);
+          ctx.strokeRect(-hw + 26, -60, 44, 6);
+        }
+
+        // Taza de café con vapor animado
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(18, -62, 14, 14);
+        ctx.strokeRect(18, -62, 14, 14);
+        if (td.coffeeSteam > 0) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          const sw = Math.sin(time * 4) * 3;
+          ctx.moveTo(25, -66);
+          ctx.quadraticCurveTo(25 + sw, -74, 25 - sw, -82);
+          ctx.stroke();
+        }
+
+        // Manzana roja o escuadra según materia
+        if (td.applePresent) {
+          if (clase === 'matematicas') {
+            ctx.fillStyle = '#38bdf8';
+            ctx.strokeStyle = this.outline;
+            ctx.beginPath();
+            ctx.moveTo(52, -48); ctx.lineTo(86, -48); ctx.lineTo(52, -74);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = '#ef4444';
+            ctx.strokeStyle = this.outline;
+            ctx.beginPath();
+            ctx.arc(64, -55, 8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+      },
+
+      // 10. Mesabancos escolares por filas (0 = fondo, 1 = medio, 2 = frente)
+      _drawDesksLayer(ctx, rows) {
+        const desks = this.state.desks.filter(d => rows.includes(d.row));
+        desks.forEach(d => {
+          const jx = Math.sin(d.shake * 40) * d.shake * 3;
+          const jy = Math.abs(Math.cos(d.shake * 40)) * d.shake * -2;
+
+          ctx.save();
+          ctx.translate(d.x + jx, d.y + jy);
+
+          const hw = d.w * 0.5;
+          ctx.strokeStyle = this.outline;
+          ctx.lineWidth = 2.2;
+
+          // Sombra en el piso
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+          ctx.beginPath();
+          ctx.ellipse(0, 2, hw * 0.95, 7, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Estructura tubular gris
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(-hw + 14, -48, 7, 48);
+          ctx.strokeRect(-hw + 14, -48, 7, 48);
+          ctx.fillRect(hw - 21, -48, 7, 48);
+          ctx.strokeRect(hw - 21, -48, 7, 48);
+
+          // Cajón inferior metálico
+          ctx.fillStyle = '#64748b';
+          ctx.fillRect(-hw + 14, -38, d.w - 28, 14);
+          ctx.strokeRect(-hw + 14, -38, d.w - 28, 14);
+
+          // Paleta / cubierta de madera del mesabanco
+          ctx.save();
+          ctx.translate(0, -48);
+          ctx.rotate(-d.lidOpen * 0.35);
+          ctx.fillStyle = '#d97706';
+          ctx.beginPath();
+          ctx.roundRect(-hw, -10, d.w, 12, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          // Libreta abierta o cerrada encima
+          if (d.notebookOpen) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(-24, -14, 48, 5);
+            ctx.strokeRect(-24, -14, 48, 5);
+            // Lápiz amarillo
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect(28, -13, 18, 3);
+          } else {
+            ctx.fillStyle = '#dc2626';
+            ctx.fillRect(-18, -14, 36, 5);
+            ctx.strokeRect(-18, -14, 36, 5);
+          }
+
+          // Boleta con calificación (5 o 10) si fue asignada
+          if (d.boletaGrade !== null) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(-16, -32, 32, 20);
+            ctx.strokeRect(-16, -32, 32, 20);
+            ctx.fillStyle = d.boletaGrade <= 5 ? '#dc2626' : '#16a34a';
+            ctx.font = '900 13px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(String(d.boletaGrade), 0, -17);
+          }
+          ctx.restore();
+
+          ctx.restore();
+        });
+      },
+
+      // 11. Mochila interactiva de Erick en el salón
+      _drawBackpack(ctx, time) {
+        const bp = this.state.backpack;
+        ctx.save();
+        ctx.translate(bp.x, bp.y);
+        ctx.rotate(bp.rot);
+
+        if (!bp.heldBy && bp.y >= 613) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(0, 2, 19, 5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = bp.destroyed ? '#334155' : '#1d4ed8';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.roundRect(-16, -36, 32, 36, [12, 12, 5, 5]);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, -36, 6, Math.PI, 0);
+        ctx.stroke();
+
+        ctx.fillStyle = bp.destroyed ? '#1e293b' : '#2563eb';
+        ctx.beginPath();
+        ctx.roundRect(-12, -19, 24, 17, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = bp.zipOpen ? '#0f172a' : '#facc15';
+        ctx.lineWidth = bp.zipOpen ? 3.5 : 2;
+        ctx.beginPath();
+        ctx.moveTo(-13, -23);
+        ctx.quadraticCurveTo(0, bp.zipOpen ? -17 : -25, 13, -23);
+        ctx.stroke();
+
+        if (bp.destroyed) {
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+          for (let i = 0; i < 3; i++) {
+            const dy = ((time * 30 + i * 13) % 34);
+            ctx.beginPath();
+            ctx.arc(Math.sin(time * 5 + i) * 6, -34 - dy, 6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      },
+
+      // 12. Haces de luz solar entrando por la ventana derecha
+      _drawSunbeams(ctx) {
+        if (this.state.windows.blindsOpen < 0.25) return;
+        ctx.save();
+        const alpha = 0.09 * this.state.windows.blindsOpen;
+        const grad = ctx.createLinearGradient(1180, 120, 620, 680);
+        grad.addColorStop(0, `rgba(254, 249, 195, ${alpha * 1.6})`);
+        grad.addColorStop(1, 'rgba(254, 249, 195, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(1075, 110);
+        ctx.lineTo(1240, 110);
+        ctx.lineTo(940, 720);
+        ctx.lineTo(640, 720);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    };
+
+    window.SalonMap = SalonMap;
+
+    // Bucle de renderizado limpio 16:9 (1280x720)
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    let lastMs = performance.now();
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = SalonMap.W * dpr;
+      canvas.height = SalonMap.H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function render(ms) {
+      const dt = (ms - lastMs) * 0.001;
+      lastMs = ms;
+
+      SalonMap.update(dt);
+      ctx.clearRect(0, 0, SalonMap.W, SalonMap.H);
+      SalonMap.draw(ctx, { width: SalonMap.W, height: SalonMap.H });
+
+      requestAnimationFrame(render);
+    }
+    window.onload = () => requestAnimationFrame(render);
+  </script>
+</body>
+</html>

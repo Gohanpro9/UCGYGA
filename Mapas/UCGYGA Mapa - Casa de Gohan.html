@@ -1,0 +1,1486 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UCGYGA - Casa de Gohan</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      aspect-ratio: 16 / 9;
+      width: min(100vw, calc(100vh * (16 / 9)));
+      height: min(100vh, calc(100vw * (9 / 16)));
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <script>
+    /**
+     * ============================================================================
+     * MAPA OFICIAL UCGYGA: CASA / CUARTO DE GOHAN (OPTIMIZADO 60 FPS / ZERO-GC)
+     * - Capa estática pre-renderizada en OffscreenCanvas/Canvas oculto por timeOfDay
+     * - Gradientes pre-horneados (0 asignaciones por frame, 0 shadowBlur)
+     * - Relación de aspecto fija 16:9 (1280 x 720) con escalado uniforme
+     * ============================================================================
+     */
+    const CasaGohanMap = {
+      W: 1280,
+      H: 720,
+      outline: '#161925',
+      _viewport: { scale: 1, offsetX: 0, offsetY: 0 },
+      _bgCache: { day: null, night: null },
+      _gradients: null,
+      _interactablesCache: null,
+
+      state: {
+        time: 0,
+        timeOfDay: 'day', // 'day' | 'night'
+        pc: {
+          id: 'pc',
+          x: 245, y: 465,
+          on: true,
+          screenMode: 'cachyos', // 'cachyos' | 'editor' | 'off'
+          rgbPhase: 0,
+          micActive: true
+        },
+        router: {
+          id: 'router',
+          x: 165, y: 318,
+          online: true,
+          pulse: 0
+        },
+        quest3s: {
+          id: 'quest3s',
+          x: 492, y: 326,
+          pickedUp: false,
+          ledState: 'standby' // 'off' | 'standby' | 'active'
+        },
+        nintendo: {
+          id: 'nintendo',
+          x: 492, y: 404,
+          docked: true,
+          on: true
+        },
+        tablet: {
+          id: 'tablet',
+          x: 468, y: 482,
+          on: true,
+          app: 'youtube' // 'youtube' | 'notes' | 'off'
+        },
+        phone: {
+          id: 'phone',
+          x: 392, y: 465,
+          ringing: false,
+          screenOn: true,
+          vibeTimer: 0
+        },
+        tv: {
+          id: 'tv',
+          x: 735, y: 235, w: 235, h: 136,
+          on: true,
+          channel: 'gd' // 'gd' | 'youtube' | 'static' | 'off'
+        },
+        bed: {
+          id: 'bed',
+          x: 1030, y: 470, w: 215, h: 145,
+          messy: false,
+          bounce: 0
+        },
+        door: {
+          id: 'door',
+          x: 1152, y: 175, w: 96, h: 288,
+          openAmount: 0,
+          targetOpen: 0,
+          knockShake: 0
+        },
+        window: {
+          id: 'window',
+          x: 48, y: 120, w: 120, h: 175,
+          curtainsOpen: 1.0
+        },
+        catMar: {
+          id: 'catMar',
+          x: 845, y: 615,
+          awake: false,
+          purrTimer: 0,
+          tailPhase: 0
+        },
+        tacos: {
+          id: 'tacos',
+          x: 642, y: 522,
+          count: 4,
+          steaming: true
+        },
+        fan: {
+          id: 'fan',
+          x: 582, y: 495,
+          on: true,
+          bladeAngle: 0,
+          oscAngle: 0
+        }
+      },
+
+      // Pre-hornea todos los gradientes una sola vez para evitar asignaciones en render
+      _ensureGradients(ctx) {
+        if (this._gradients) return this._gradients;
+
+        const cachyBg = ctx.createLinearGradient(217, 343, 351, 423);
+        cachyBg.addColorStop(0, '#071921');
+        cachyBg.addColorStop(0.5, '#0b2d39');
+        cachyBg.addColorStop(1, '#06131a');
+
+        const tvGdBg = ctx.createLinearGradient(0, 242, 0, 364);
+        tvGdBg.addColorStop(0, '#1d4ed8');
+        tvGdBg.addColorStop(1, '#3b82f6');
+
+        const pcGlow = ctx.createRadialGradient(265, 395, 10, 265, 395, 185);
+        pcGlow.addColorStop(0, 'rgba(0, 212, 170, 0.24)');
+        pcGlow.addColorStop(1, 'rgba(0, 212, 170, 0)');
+
+        const tvGlow = ctx.createRadialGradient(850, 305, 15, 850, 305, 240);
+        tvGlow.addColorStop(0, 'rgba(56, 189, 248, 0.18)');
+        tvGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+
+        const sunRay = ctx.createLinearGradient(108, 120, 320, 560);
+        sunRay.addColorStop(0, 'rgba(254, 249, 195, 0.16)');
+        sunRay.addColorStop(1, 'rgba(254, 249, 195, 0)');
+
+        this._gradients = { cachyBg, tvGdBg, pcGlow, tvGlow, sunRay };
+        return this._gradients;
+      },
+
+      // Genera y cachea la capa estática 1280x720 en OffscreenCanvas / Canvas oculto
+      _getStaticBackground(timeOfDay) {
+        const mode = timeOfDay === 'night' ? 'night' : 'day';
+        if (this._bgCache[mode]) return this._bgCache[mode];
+
+        const off = typeof OffscreenCanvas !== 'undefined'
+          ? new OffscreenCanvas(this.W, this.H)
+          : document.createElement('canvas');
+        off.width = this.W;
+        off.height = this.H;
+
+        const g = off.getContext('2d', { alpha: false });
+        const isNight = mode === 'night';
+
+        // 1. Techo, paredes, molduras, duela y tapete gamer
+        g.fillStyle = isNight ? '#1e293b' : '#f1f5f9';
+        g.fillRect(0, 0, 1280, 42);
+
+        g.fillStyle = isNight ? '#38bdf8' : '#ffffff';
+        g.strokeStyle = this.outline;
+        g.lineWidth = 2;
+        g.beginPath();
+        g.roundRect(555, 8, 170, 14, 7);
+        g.fill();
+        g.stroke();
+
+        const wallGrad = g.createLinearGradient(0, 42, 0, 505);
+        if (isNight) {
+          wallGrad.addColorStop(0, '#1e2436');
+          wallGrad.addColorStop(1, '#283046');
+        } else {
+          wallGrad.addColorStop(0, '#f3ede2');
+          wallGrad.addColorStop(1, '#e6dccb');
+        }
+        g.fillStyle = wallGrad;
+        g.fillRect(0, 42, 1280, 463);
+
+        g.fillStyle = isNight ? '#334155' : '#cbd5e1';
+        g.fillRect(0, 325, 1280, 6);
+
+        g.fillStyle = isNight ? '#451a03' : '#78350f';
+        g.fillRect(0, 492, 1280, 14);
+        g.strokeStyle = this.outline;
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(0, 492); g.lineTo(1280, 492);
+        g.moveTo(0, 506); g.lineTo(1280, 506);
+        g.stroke();
+
+        const floorGrad = g.createLinearGradient(0, 506, 0, 720);
+        if (isNight) {
+          floorGrad.addColorStop(0, '#451a03');
+          floorGrad.addColorStop(1, '#290f02');
+        } else {
+          floorGrad.addColorStop(0, '#b45309');
+          floorGrad.addColorStop(1, '#92400e');
+        }
+        g.fillStyle = floorGrad;
+        g.fillRect(0, 506, 1280, 214);
+
+        g.strokeStyle = 'rgba(20, 12, 6, 0.32)';
+        g.lineWidth = 1.6;
+        const rowYs = [545, 592, 648, 705];
+        for (let r = 0; r < rowYs.length; r++) {
+          g.beginPath();
+          g.moveTo(0, rowYs[r]);
+          g.lineTo(1280, rowYs[r]);
+          g.stroke();
+        }
+        for (let i = -2; i <= 10; i++) {
+          const tx = 110 + i * 115;
+          const bx = -90 + i * 155;
+          g.beginPath();
+          g.moveTo(tx, 506);
+          g.lineTo(bx, 720);
+          g.stroke();
+        }
+
+        // Tapete gamer circular
+        g.fillStyle = isNight ? '#1e293b' : '#334155';
+        g.strokeStyle = '#06b6d4';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.ellipse(675, 625, 225, 48, 0, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+
+        // 2. Marco de ventana izquierda + fondo celeste/nocturno + cerros
+        const w = this.state.window;
+        g.save();
+        g.translate(w.x, w.y);
+        g.fillStyle = '#f8fafc';
+        g.strokeStyle = this.outline;
+        g.lineWidth = 2.4;
+        g.fillRect(-8, -8, w.w + 16, w.h + 16);
+        g.strokeRect(-8, -8, w.w + 16, w.h + 16);
+
+        if (isNight) {
+          g.fillStyle = '#0f172a';
+          g.fillRect(0, 0, w.w, w.h);
+          g.fillStyle = '#fef08a';
+          g.beginPath();
+          g.arc(84, 42, 16, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = '#ffffff';
+          const stars = [[24, 28], [48, 65], [96, 95], [32, 118]];
+          for (let i = 0; i < stars.length; i++) {
+            g.beginPath();
+            g.arc(stars[i][0], stars[i][1], 1.8, 0, Math.PI * 2);
+            g.fill();
+          }
+        } else {
+          g.fillStyle = '#38bdf8';
+          g.fillRect(0, 0, w.w, w.h);
+        }
+
+        g.fillStyle = isNight ? '#1e293b' : '#475569';
+        g.beginPath();
+        g.moveTo(0, 145);
+        g.quadraticCurveTo(60, 115, 120, 140);
+        g.lineTo(120, 175);
+        g.lineTo(0, 175);
+        g.closePath();
+        g.fill();
+        g.restore();
+
+        // 3. Pósters decorativos (Cubo Geometry Dash & Galaxia Andrómeda)
+        this._drawWallPosters(g);
+
+        // 4. Marco de TV en pared + sombra
+        const tv = this.state.tv;
+        g.save();
+        g.translate(tv.x, tv.y);
+        g.fillStyle = 'rgba(0,0,0,0.22)';
+        g.fillRect(6, 6, tv.w, tv.h);
+        g.fillStyle = '#090d16';
+        g.strokeStyle = this.outline;
+        g.lineWidth = 2.5;
+        g.beginPath();
+        g.roundRect(0, 0, tv.w, tv.h, 6);
+        g.fill();
+        g.stroke();
+        g.restore();
+
+        // 5. Estructura del Mueble Gamer / Tech (repisas vacías listos para los gadgets)
+        g.save();
+        g.translate(435, 278);
+        g.strokeStyle = this.outline;
+        g.lineWidth = 2.2;
+        g.fillStyle = 'rgba(0,0,0,0.25)';
+        g.beginPath();
+        g.ellipse(57, 250, 64, 8, 0, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = '#1e293b';
+        g.fillRect(0, 0, 114, 248);
+        g.strokeRect(0, 0, 114, 248);
+        g.fillStyle = '#0f172a';
+        g.fillRect(6, 6, 102, 236);
+        const shelfYs = [74, 152, 224];
+        for (let i = 0; i < shelfYs.length; i++) {
+          g.fillStyle = '#334155';
+          g.fillRect(4, shelfYs[i], 106, 8);
+          g.strokeRect(4, shelfYs[i], 106, 8);
+        }
+        g.restore();
+
+        // 6. Escritorio Gamer + Repisa Router + Chasis PC + Base Monitor + Micrófono
+        this._drawStaticDeskAndChassis(g);
+
+        // 7. Mesita auxiliar + plato + lata
+        this._drawStaticSideTable(g);
+
+        // 8. Base del ventilador
+        const fan = this.state.fan;
+        g.save();
+        g.translate(fan.x, fan.y);
+        g.strokeStyle = this.outline;
+        g.lineWidth = 2.1;
+        g.fillStyle = '#1e293b';
+        g.beginPath();
+        g.ellipse(0, 62, 22, 6, 0, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+        g.fillRect(-3.5, 4, 7, 58);
+        g.strokeRect(-3.5, 4, 7, 58);
+        g.restore();
+
+        // 9. Cojín de la gatita Mar
+        const cat = this.state.catMar;
+        g.save();
+        g.translate(cat.x, cat.y);
+        g.strokeStyle = this.outline;
+        g.lineWidth = 2;
+        g.fillStyle = '#f43f5e';
+        g.beginPath();
+        g.ellipse(0, 6, 36, 12, 0, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+        g.restore();
+
+        this._bgCache[mode] = off;
+        return off;
+      },
+
+      getInteractables() {
+        const s = this.state;
+        if (!this._interactablesCache) {
+          this._interactablesCache = [
+            { id: 'pc', x: 245, y: 465, w: 210, h: 125, state: {} },
+            { id: 'router', x: 165, y: 318, w: 46, h: 26, state: {} },
+            { id: 'quest3s', x: 492, y: 326, w: 84, h: 48, state: {} },
+            { id: 'nintendo', x: 492, y: 404, w: 76, h: 46, state: {} },
+            { id: 'tablet', x: 468, y: 482, w: 46, h: 36, state: {} },
+            { id: 'phone', x: 392, y: 465, w: 24, h: 14, state: {} },
+            { id: 'tv', x: 735, y: 235, w: 235, h: 136, state: {} },
+            { id: 'bed', x: 1030, y: 470, w: 215, h: 145, state: {} },
+            { id: 'door', x: 1152, y: 175, w: 96, h: 288, state: {} },
+            { id: 'window', x: 48, y: 120, w: 120, h: 175, state: {} },
+            { id: 'catMar', x: 845, y: 615, w: 68, h: 42, state: {} },
+            { id: 'tacos', x: 642, y: 522, w: 64, h: 34, state: {} },
+            { id: 'fan', x: 582, y: 495, w: 48, h: 95, state: {} }
+          ];
+        }
+        const c = this._interactablesCache;
+        c[0].state.on = s.pc.on; c[0].state.screenMode = s.pc.screenMode;
+        c[1].state.online = s.router.online;
+        c[2].state.pickedUp = s.quest3s.pickedUp; c[2].state.ledState = s.quest3s.ledState;
+        c[3].state.docked = s.nintendo.docked; c[3].state.on = s.nintendo.on;
+        c[4].state.on = s.tablet.on; c[4].state.app = s.tablet.app;
+        c[5].state.ringing = s.phone.ringing; c[5].state.screenOn = s.phone.screenOn;
+        c[6].state.on = s.tv.on; c[6].state.channel = s.tv.channel;
+        c[7].state.messy = s.bed.messy;
+        c[8].state.openAmount = s.door.openAmount;
+        c[9].state.timeOfDay = s.timeOfDay;
+        c[10].state.awake = s.catMar.awake;
+        c[11].state.count = s.tacos.count;
+        c[12].state.on = s.fan.on;
+        return c;
+      },
+
+      // Hit-test en coordenadas del mundo (1280x720) o pantalla si se pasa { screen: true, width, height }
+      getInteractiveAt(px, py, opts = null) {
+        let wx = px, wy = py;
+        if (opts && opts.screen) {
+          const pt = this.screenToWorld(px, py, opts.width, opts.height);
+          wx = pt.x; wy = pt.y;
+        }
+        const list = this.getInteractables();
+        for (let i = list.length - 1; i >= 0; i--) {
+          const item = list[i];
+          const hw = item.w * 0.55;
+          const hh = item.h * 0.55;
+          if (Math.abs(wx - item.x) <= hw && Math.abs(wy - item.y) <= hh) {
+            return item;
+          }
+        }
+        return null;
+      },
+
+      interact(id, action, params = {}) {
+        const s = this.state;
+
+        if (id === 'pc') {
+          if (action === 'toggle') s.pc.on = !s.pc.on;
+          else if (action === 'on') s.pc.on = true;
+          else if (action === 'off') s.pc.on = false;
+          else if (action === 'mode') s.pc.screenMode = params.mode || 'cachyos';
+          return s.pc;
+        }
+        if (id === 'router') {
+          if (action === 'toggle') s.router.online = !s.router.online;
+          else if (action === 'glitch') s.router.online = false;
+          else if (action === 'restore') s.router.online = true;
+          return s.router;
+        }
+        if (id === 'quest3s') {
+          if (action === 'pickup') { s.quest3s.pickedUp = true; s.quest3s.ledState = 'active'; }
+          else if (action === 'putdown') { s.quest3s.pickedUp = false; s.quest3s.ledState = 'standby'; }
+          else if (action === 'toggle') {
+            s.quest3s.pickedUp = !s.quest3s.pickedUp;
+            s.quest3s.ledState = s.quest3s.pickedUp ? 'active' : 'standby';
+          }
+          return s.quest3s;
+        }
+        if (id === 'nintendo') {
+          if (action === 'toggle') s.nintendo.on = !s.nintendo.on;
+          else if (action === 'undock') s.nintendo.docked = false;
+          else if (action === 'dock') s.nintendo.docked = true;
+          return s.nintendo;
+        }
+        if (id === 'tablet') {
+          if (action === 'toggle') s.tablet.on = !s.tablet.on;
+          else if (action === 'app') { s.tablet.on = true; s.tablet.app = params.app || 'youtube'; }
+          return s.tablet;
+        }
+        if (id === 'phone') {
+          if (action === 'ring') { s.phone.ringing = true; s.phone.screenOn = true; s.phone.vibeTimer = 3.0; }
+          else if (action === 'silence' || action === 'reject') { s.phone.ringing = false; s.phone.vibeTimer = 0; }
+          else if (action === 'toggle') { s.phone.screenOn = !s.phone.screenOn; }
+          return s.phone;
+        }
+        if (id === 'tv') {
+          if (action === 'toggle') s.tv.on = !s.tv.on;
+          else if (action === 'on') s.tv.on = true;
+          else if (action === 'off') s.tv.on = false;
+          else if (action === 'channel') { s.tv.on = true; s.tv.channel = params.channel || 'gd'; }
+          return s.tv;
+        }
+        if (id === 'bed') {
+          if (action === 'jump') s.bed.bounce = 1.0;
+          else if (action === 'mess') s.bed.messy = true;
+          else if (action === 'make') s.bed.messy = false;
+          return s.bed;
+        }
+        if (id === 'door') {
+          if (action === 'open') s.door.targetOpen = 1.0;
+          else if (action === 'close') s.door.targetOpen = 0.0;
+          else if (action === 'toggle') s.door.targetOpen = s.door.targetOpen > 0.5 ? 0 : 1;
+          else if (action === 'knock') s.door.knockShake = 1.0;
+          return s.door;
+        }
+        if (id === 'window') {
+          if (action === 'day') s.timeOfDay = 'day';
+          else if (action === 'night') s.timeOfDay = 'night';
+          else if (action === 'toggleTime') s.timeOfDay = s.timeOfDay === 'day' ? 'night' : 'day';
+          return s.window;
+        }
+        if (id === 'catMar') {
+          if (action === 'pet' || action === 'wake') { s.catMar.awake = true; s.catMar.purrTimer = 3.5; }
+          else if (action === 'sleep') { s.catMar.awake = false; s.catMar.purrTimer = 0; }
+          else if (action === 'toggle') { s.catMar.awake = !s.catMar.awake; s.catMar.purrTimer = s.catMar.awake ? 3.5 : 0; }
+          return s.catMar;
+        }
+        if (id === 'tacos') {
+          if (action === 'eat') s.tacos.count = Math.max(0, s.tacos.count - 1);
+          else if (action === 'refill') { s.tacos.count = 4; s.tacos.steaming = true; }
+          return s.tacos;
+        }
+        if (id === 'fan') {
+          if (action === 'toggle') s.fan.on = !s.fan.on;
+          else if (action === 'on') s.fan.on = true;
+          else if (action === 'off') s.fan.on = false;
+          return s.fan;
+        }
+        return null;
+      },
+
+      update(dt = 0.016) {
+        const d = dt > 0.05 ? 0.05 : dt;
+        const s = this.state;
+        s.time += d;
+
+        s.pc.rgbPhase += d * 2.4;
+        s.router.pulse += d * 6.0;
+
+        if (s.phone.vibeTimer > 0) {
+          s.phone.vibeTimer -= d;
+          if (s.phone.vibeTimer <= 0) {
+            s.phone.vibeTimer = 0;
+            s.phone.ringing = false;
+          }
+        }
+
+        const doorLerp = d * 8 > 1 ? 1 : d * 8;
+        s.door.openAmount += (s.door.targetOpen - s.door.openAmount) * doorLerp;
+        if (s.door.knockShake > 0) s.door.knockShake = Math.max(0, s.door.knockShake - d * 5);
+        if (s.bed.bounce > 0) s.bed.bounce = Math.max(0, s.bed.bounce - d * 4);
+
+        s.catMar.tailPhase += d * (s.catMar.awake ? 5.2 : 1.6);
+        if (s.catMar.purrTimer > 0) {
+          s.catMar.purrTimer = Math.max(0, s.catMar.purrTimer - d);
+        }
+
+        if (s.fan.on) {
+          s.fan.bladeAngle += d * 24;
+          s.fan.oscAngle = Math.sin(s.time * 1.4) * 0.45;
+        }
+      },
+
+      _computeViewport(width, height) {
+        const scale = Math.min(width / this.W, height / this.H);
+        const offsetX = (width - this.W * scale) * 0.5;
+        const offsetY = (height - this.H * scale) * 0.5;
+        this._viewport.scale = scale;
+        this._viewport.offsetX = offsetX;
+        this._viewport.offsetY = offsetY;
+        return this._viewport;
+      },
+
+      worldToScreen(wx, wy, width = this.W, height = this.H) {
+        const vp = this._computeViewport(width, height);
+        return { x: vp.offsetX + wx * vp.scale, y: vp.offsetY + wy * vp.scale };
+      },
+
+      screenToWorld(sx, sy, width = this.W, height = this.H) {
+        const vp = this._computeViewport(width, height);
+        return { x: (sx - vp.offsetX) / vp.scale, y: (sy - vp.offsetY) / vp.scale };
+      },
+
+      _beginWorld(ctx, opts) {
+        const cw = (opts && opts.width) || (ctx.canvas ? ctx.canvas.clientWidth || this.W : this.W);
+        const ch = (opts && opts.height) || (ctx.canvas ? ctx.canvas.clientHeight || this.H : this.H);
+        const vp = this._computeViewport(cw, ch);
+
+        ctx.save();
+        ctx.translate(vp.offsetX, vp.offsetY);
+        ctx.scale(vp.scale, vp.scale);
+
+        if (opts && opts.camera) {
+          const z = opts.camera.zoom || 1;
+          const cx = opts.camera.x || 0;
+          const cy = opts.camera.y || 0;
+          ctx.translate(this.W * 0.5, this.H * 0.5);
+          ctx.scale(z, z);
+          ctx.translate(-this.W * 0.5 - cx, -this.H * 0.5 - cy);
+        }
+      },
+
+      draw(ctx, opts = null) {
+        if (opts && opts.timeOfDay) this.state.timeOfDay = opts.timeOfDay;
+        const time = (opts && opts.time !== undefined) ? opts.time : this.state.time;
+        const grads = this._ensureGradients(ctx);
+
+        this._beginWorld(ctx, opts);
+
+        // 1. Blit único de la capa estática cacheada (0 paths de fondo por frame)
+        const bg = this._getStaticBackground(this.state.timeOfDay);
+        ctx.drawImage(bg, 0, 0);
+
+        // 2. Solo elementos dinámicos / interactivos ligeros
+        this._drawWindowDynamic(ctx, time, grads);
+        this._drawDoor(ctx);
+        this._drawWallTVScreen(ctx, time, grads);
+        this._drawBed(ctx);
+        this._drawTechDevicesDynamic(ctx);
+        this._drawGamerSetupDynamic(ctx, time, grads);
+        this._drawTacosDynamic(ctx, time);
+        this._drawFanBlades(ctx);
+
+        if (!opts || !opts.splitForeground) {
+          this._drawCatMar(ctx, time);
+          this._drawAmbientLighting(ctx, grads);
+        }
+
+        ctx.restore();
+      },
+
+      drawForeground(ctx, opts = null) {
+        const time = (opts && opts.time !== undefined) ? opts.time : this.state.time;
+        const grads = this._ensureGradients(ctx);
+        this._beginWorld(ctx, opts);
+        this._drawCatMar(ctx, time);
+        this._drawAmbientLighting(ctx, grads);
+        ctx.restore();
+      },
+
+      // --- Helpers de pre-renderizado estático ---
+      _drawWallPosters(ctx) {
+        // Póster 1: Cubo Geometry Dash
+        ctx.save();
+        ctx.translate(1018, 122);
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(0, 0, 88, 112);
+        ctx.strokeRect(0, 0, 88, 112);
+
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(22, 34, 44, 44);
+        ctx.strokeRect(22, 34, 44, 44);
+        ctx.fillStyle = '#06b6d4';
+        ctx.fillRect(29, 43, 10, 10);
+        ctx.fillRect(49, 43, 10, 10);
+        ctx.fillRect(29, 60, 30, 8);
+        ctx.restore();
+
+        // Póster 2: Galaxia Andrómeda
+        ctx.save();
+        ctx.translate(605, 115);
+        ctx.fillStyle = '#1e1b4b';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(0, 0, 86, 105);
+        ctx.strokeRect(0, 0, 86, 105);
+
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(43, 52, 28, 12, -0.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(43, 52, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      },
+
+      _drawStaticDeskAndChassis(ctx) {
+        const rt = this.state.router;
+        ctx.save();
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+
+        // Sombra escritorio
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(275, 535, 165, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Repisa Router + cuerpo estático del Router TP-Link
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(130, 326, 125, 10);
+        ctx.strokeRect(130, 326, 125, 10);
+
+        ctx.save();
+        ctx.translate(rt.x, rt.y);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-22, -6, 44, 12);
+        ctx.strokeRect(-22, -6, 44, 12);
+        ctx.beginPath();
+        ctx.moveTo(-14, -6); ctx.lineTo(-18, -24);
+        ctx.moveTo(14, -6); ctx.lineTo(18, -24);
+        ctx.stroke();
+        ctx.restore();
+
+        // Patas y tablero escritorio gamer
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(128, 466, 10, 68);
+        ctx.strokeRect(128, 466, 10, 68);
+        ctx.fillRect(412, 466, 10, 68);
+        ctx.strokeRect(412, 466, 10, 68);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(116, 456, 316, 12);
+        ctx.strokeRect(116, 456, 316, 12);
+        ctx.fillStyle = '#06b6d4';
+        ctx.fillRect(118, 461, 312, 3);
+
+        // Chasis Torre PC Gamer
+        ctx.save();
+        ctx.translate(168, 456);
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(-28, -94, 56, 94);
+        ctx.strokeRect(-28, -94, 56, 94);
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(-20, -86, 40, 76);
+        ctx.restore();
+
+        // Base, brazo y bisel del Monitor
+        ctx.save();
+        ctx.translate(284, 456);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-22, -6, 44, 6);
+        ctx.strokeRect(-22, -6, 44, 6);
+        ctx.fillRect(-6, -32, 12, 26);
+        ctx.strokeRect(-6, -32, 12, 26);
+        ctx.fillStyle = '#090d16';
+        ctx.beginPath();
+        ctx.roundRect(-72, -118, 144, 90, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Cuerpo de teclado y mouse
+        ctx.save();
+        ctx.translate(278, 454);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-34, -5, 68, 5);
+        ctx.strokeRect(-34, -5, 68, 5);
+        ctx.beginPath();
+        ctx.roundRect(44, -6, 14, 6, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Micrófono de brazo articulado
+        ctx.save();
+        ctx.translate(206, 456);
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-10, -48);
+        ctx.lineTo(18, -74);
+        ctx.stroke();
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(14, -82, 10, 18, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore();
+      },
+
+      _drawStaticSideTable(ctx) {
+        const tc = this.state.tacos;
+        ctx.save();
+        ctx.translate(tc.x, tc.y);
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+
+        ctx.fillStyle = 'rgba(0,0,0,0.24)';
+        ctx.beginPath();
+        ctx.ellipse(0, 44, 44, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(-5, 6, 10, 38);
+        ctx.strokeRect(-5, 6, 10, 38);
+        ctx.fillStyle = '#78350f';
+        ctx.beginPath();
+        ctx.ellipse(0, 4, 44, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(-6, -1, 26, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(22, -14, 10, 16);
+        ctx.strokeRect(22, -14, 10, 16);
+        ctx.restore();
+      },
+
+      // --- Capas dinámicas por frame (ligeras y sin GC) ---
+      _drawWindowDynamic(ctx, time, grads) {
+        const w = this.state.window;
+        const isNight = this.state.timeOfDay === 'night';
+
+        ctx.save();
+        ctx.translate(w.x, w.y);
+
+        if (!isNight) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, 0, w.w, w.h);
+          ctx.clip();
+          const cx = ((time * 9) % (w.w + 60)) - 30;
+          ctx.fillStyle = 'rgba(255,255,255,0.9)';
+          ctx.beginPath();
+          ctx.arc(cx, 46, 15, 0, Math.PI * 2);
+          ctx.arc(cx + 14, 42, 18, 0, Math.PI * 2);
+          ctx.arc(cx + 28, 46, 14, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Cruceta de ventana
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(w.w * 0.5, 0); ctx.lineTo(w.w * 0.5, w.h);
+        ctx.moveTo(0, w.h * 0.5); ctx.lineTo(w.w, w.h * 0.5);
+        ctx.stroke();
+
+        // Cortinas laterales
+        ctx.fillStyle = '#1d4ed8';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+        ctx.fillRect(-14, -12, 22, w.h + 24);
+        ctx.strokeRect(-14, -12, 22, w.h + 24);
+        ctx.fillRect(w.w - 8, -12, 22, w.h + 24);
+        ctx.strokeRect(w.w - 8, -12, 22, w.h + 24);
+        ctx.restore();
+
+        // Rayo de sol sutil de día
+        if (!isNight) {
+          ctx.fillStyle = grads.sunRay;
+          ctx.beginPath();
+          ctx.moveTo(w.x, w.y);
+          ctx.lineTo(w.x + w.w, w.y);
+          ctx.lineTo(390, 620);
+          ctx.lineTo(140, 620);
+          ctx.closePath();
+          ctx.fill();
+        }
+      },
+
+      _drawDoor(ctx) {
+        const d = this.state.door;
+        const jitter = d.knockShake > 0 ? Math.sin(d.knockShake * 40) * d.knockShake * 3 : 0;
+
+        ctx.save();
+        ctx.translate(d.x + jitter, d.y);
+
+        ctx.fillStyle = '#78350f';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.4;
+        ctx.fillRect(-7, -7, d.w + 14, d.h + 7);
+        ctx.strokeRect(-7, -7, d.w + 14, d.h + 7);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, d.w, d.h);
+        if (d.openAmount > 0.05) {
+          ctx.fillStyle = '#fef3c7';
+          ctx.fillRect(3, 3, d.w - 6, d.h - 3);
+        }
+
+        const leafW = d.w * (1 - d.openAmount * 0.78);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(0, 0, leafW, d.h);
+        ctx.strokeRect(0, 0, leafW, d.h);
+
+        if (leafW > 26) {
+          ctx.strokeStyle = '#92400e';
+          ctx.strokeRect(12, 20, leafW - 24, 96);
+          ctx.strokeRect(12, 136, leafW - 24, 120);
+        }
+
+        if (leafW > 16) {
+          ctx.fillStyle = '#facc15';
+          ctx.strokeStyle = this.outline;
+          ctx.beginPath();
+          ctx.arc(14, d.h * 0.54, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      },
+
+      _drawWallTVScreen(ctx, time, grads) {
+        const tv = this.state.tv;
+        ctx.save();
+        ctx.translate(tv.x, tv.y);
+
+        const sx = 7, sy = 7, sw = tv.w - 14, sh = tv.h - 14;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(sx, sy, sw, sh);
+        ctx.clip();
+
+        if (!tv.on || tv.channel === 'off') {
+          ctx.fillStyle = '#111827';
+          ctx.fillRect(sx, sy, sw, sh);
+          ctx.fillStyle = 'rgba(255,255,255,0.04)';
+          ctx.beginPath();
+          ctx.moveTo(sx, sy); ctx.lineTo(sx + 65, sy);
+          ctx.lineTo(sx + 20, sy + sh); ctx.lineTo(sx, sy + sh);
+          ctx.closePath();
+          ctx.fill();
+        } else if (tv.channel === 'gd') {
+          ctx.fillStyle = grads.tvGdBg;
+          ctx.fillRect(sx, sy, sw, sh);
+
+          ctx.fillStyle = '#1e3a8a';
+          ctx.fillRect(sx, sy + sh - 26, sw, 26);
+          ctx.strokeStyle = '#93c5fd';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy + sh - 26); ctx.lineTo(sx + sw, sy + sh - 26);
+          ctx.stroke();
+
+          const offset = (time * 95) % 90;
+          ctx.fillStyle = '#090d16';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          for (let i = 0; i < 3; i++) {
+            const px = sx + sw - offset - i * 85;
+            ctx.beginPath();
+            ctx.moveTo(px, sy + sh - 26);
+            ctx.lineTo(px + 9, sy + sh - 44);
+            ctx.lineTo(px + 18, sy + sh - 26);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          const jumpY = Math.abs(Math.sin(time * 4.5)) * 28;
+          ctx.save();
+          ctx.translate(sx + 54, sy + sh - 36 - jumpY);
+          ctx.rotate(jumpY > 4 ? time * 7 : 0);
+          ctx.fillStyle = '#facc15';
+          ctx.fillRect(-10, -10, 20, 20);
+          ctx.strokeStyle = '#090d16';
+          ctx.strokeRect(-10, -10, 20, 20);
+          ctx.restore();
+        } else {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(sx, sy, sw, sh);
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(sx + 10, sy + 10, sw - 20, sh - 34);
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.roundRect(sx + sw * 0.5 - 18, sy + sh * 0.5 - 22, 36, 24, 6);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.moveTo(sx + sw * 0.5 - 5, sy + sh * 0.5 - 16);
+          ctx.lineTo(sx + sw * 0.5 + 8, sy + sh * 0.5 - 10);
+          ctx.lineTo(sx + sw * 0.5 - 5, sy + sh * 0.5 - 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(sx + 10, sy + sh - 16, sw - 20, 4);
+          ctx.fillStyle = '#ef4444';
+          ctx.fillRect(sx + 10, sy + sh - 16, (sw - 20) * ((time * 0.08) % 1), 4);
+        }
+        ctx.restore();
+
+        ctx.fillStyle = tv.on ? '#22c55e' : '#ef4444';
+        ctx.beginPath();
+        ctx.arc(tv.w - 14, tv.h - 3.5, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      },
+
+      _drawBed(ctx) {
+        const b = this.state.bed;
+        const byOffset = b.bounce > 0 ? Math.sin(b.bounce * 28) * b.bounce * 5 : 0;
+
+        ctx.save();
+        ctx.translate(b.x, b.y + byOffset);
+
+        const hw = b.w * 0.5;
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.3;
+
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(0, 62, hw * 1.02, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#78350f';
+        ctx.beginPath();
+        ctx.roundRect(-hw, -74, b.w, 85, [10, 10, 0, 0]);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(-hw + 6, -24, b.w - 12, 36);
+        ctx.strokeRect(-hw + 6, -24, b.w - 12, 36);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.roundRect(-hw + 22, -42, 74, 24, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#1d4ed8';
+        ctx.beginPath();
+        ctx.roundRect(-hw + 4, -8, b.w - 8, 52, [6, 6, 8, 8]);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(-hw + 4, -8, b.w - 8, 14);
+        ctx.strokeRect(-hw + 4, -8, b.w - 8, 14);
+
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(-hw, 38, b.w, 16);
+        ctx.strokeRect(-hw, 38, b.w, 16);
+        ctx.fillRect(-hw + 10, 54, 14, 10);
+        ctx.fillRect(hw - 24, 54, 14, 10);
+        ctx.restore();
+      },
+
+      _drawTechDevicesDynamic(ctx) {
+        ctx.save();
+        ctx.translate(435, 278);
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.2;
+
+        // 1. Meta Quest 3S
+        const q = this.state.quest3s;
+        if (!q.pickedUp) {
+          ctx.save();
+          ctx.translate(46, 56);
+
+          ctx.fillStyle = '#cbd5e1';
+          ctx.beginPath();
+          ctx.ellipse(-6, -2, 22, 12, 0, Math.PI * 0.5, Math.PI * 1.5);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.roundRect(-18, -16, 44, 26, 9);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#090d16';
+          const sensors = [[-6, -7], [-11, 2], [-1, 2], [14, -7], [9, 2], [19, 2]];
+          for (let i = 0; i < sensors.length; i++) {
+            ctx.beginPath();
+            ctx.arc(sensors[i][0], sensors[i][1], 2.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          if (q.ledState !== 'off') {
+            ctx.fillStyle = q.ledState === 'active' ? '#22c55e' : '#38bdf8';
+            ctx.beginPath();
+            ctx.arc(4, -12, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          ctx.fillStyle = '#f8fafc';
+          ctx.beginPath();
+          ctx.ellipse(38, 4, 6, 10, 0.25, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.ellipse(49, 5, 6, 10, -0.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 2. Nintendo Switch en Dock
+        const ns = this.state.nintendo;
+        ctx.save();
+        ctx.translate(57, 134);
+        if (ns.docked) {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(-24, -28, 48, 32);
+          ctx.strokeRect(-24, -28, 48, 32);
+
+          ctx.fillStyle = '#0ea5e9';
+          ctx.beginPath();
+          ctx.roundRect(-33, -28, 10, 32, [6, 0, 0, 6]);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#f43f5e';
+          ctx.beginPath();
+          ctx.roundRect(23, -28, 10, 32, [0, 6, 6, 0]);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(-25, -14, 50, 26);
+          ctx.strokeRect(-25, -14, 50, 26);
+
+          ctx.fillStyle = ns.on ? '#22c55e' : '#475569';
+          ctx.beginPath();
+          ctx.arc(-19, 6, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 3. Tablet en soporte
+        const tb = this.state.tablet;
+        ctx.save();
+        ctx.translate(56, 206);
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.moveTo(8, 14); ctx.lineTo(22, 14); ctx.lineTo(12, -8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.rotate(-0.14);
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.roundRect(-24, -26, 42, 34, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        if (tb.on) {
+          ctx.fillStyle = tb.app === 'youtube' ? '#1e293b' : '#38bdf8';
+          ctx.fillRect(-21, -23, 36, 28);
+          if (tb.app === 'youtube') {
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.roundRect(-9, -15, 12, 8, 2);
+            ctx.fill();
+          }
+        } else {
+          ctx.fillStyle = '#111827';
+          ctx.fillRect(-21, -23, 36, 28);
+        }
+        ctx.restore();
+
+        ctx.restore();
+      },
+
+      _drawGamerSetupDynamic(ctx, time, grads) {
+        const pc = this.state.pc;
+        const rt = this.state.router;
+        const ph = this.state.phone;
+
+        // 1. LEDs Router TP-Link
+        ctx.save();
+        ctx.translate(rt.x, rt.y);
+        for (let i = 0; i < 4; i++) {
+          const blink = rt.online && (Math.sin(rt.pulse + i * 1.4) > -0.2);
+          ctx.fillStyle = blink ? '#22c55e' : (rt.online ? '#15803d' : '#ef4444');
+          ctx.beginPath();
+          ctx.arc(-12 + i * 8, 0, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 2. Ventiladores RGB + bomba CachyOS en Torre PC
+        ctx.save();
+        ctx.translate(168, 456);
+        const hue = (pc.rgbPhase * 60) % 360;
+        const fanYs = [-70, -48, -26];
+        ctx.lineWidth = 2.5;
+        for (let idx = 0; idx < 3; idx++) {
+          ctx.strokeStyle = pc.on ? `hsl(${(hue + idx * 45) % 360}, 90%, 58%)` : '#334155';
+          ctx.beginPath();
+          ctx.arc(8, fanYs[idx], 8.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (pc.on) {
+          ctx.fillStyle = '#00d4aa';
+          ctx.beginPath();
+          ctx.arc(-8, -56, 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 3. Pantalla CachyOS (KDE Plasma) en Monitor
+        ctx.save();
+        ctx.translate(284, 456);
+        const mx = -67, my = -113, mw = 134, mh = 80;
+        if (!pc.on || pc.screenMode === 'off') {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(mx, my, mw, mh);
+        } else {
+          ctx.fillStyle = grads.cachyBg;
+          ctx.fillRect(mx, my, mw, mh);
+
+          // Logo icónico de CachyOS
+          ctx.save();
+          ctx.translate(0, -76);
+          ctx.fillStyle = '#00d4aa';
+          ctx.beginPath();
+          ctx.moveTo(-12, -16);
+          ctx.lineTo(14, -16);
+          ctx.lineTo(6, -4);
+          ctx.lineTo(-4, -4);
+          ctx.lineTo(-10, 6);
+          ctx.lineTo(6, 6);
+          ctx.lineTo(14, 16);
+          ctx.lineTo(-14, 16);
+          ctx.lineTo(-22, 0);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#5eead4';
+          ctx.beginPath();
+          ctx.moveTo(-12, -16);
+          ctx.lineTo(2, -16);
+          ctx.lineTo(-4, -4);
+          ctx.lineTo(-22, 0);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#99f6e4';
+          ctx.beginPath();
+          ctx.arc(18, -8, 2.2, 0, Math.PI * 2);
+          ctx.arc(22, 2, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          if (pc.screenMode === 'editor') {
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+            ctx.fillRect(mx + 8, my + 8, 54, 48);
+            ctx.strokeStyle = '#00d4aa';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(mx + 8, my + 8, 54, 48);
+            ctx.fillStyle = '#5eead4';
+            ctx.fillRect(mx + 12, my + 14, 28, 3);
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillRect(mx + 12, my + 21, 38, 3);
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect(mx + 12, my + 28, 22, 3);
+          }
+
+          // Cursor sutil en movimiento
+          const curX = mx + 72 + Math.sin(time * 1.9) * 14;
+          const curY = my + 42 + Math.cos(time * 2.3) * 8;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.moveTo(curX, curY);
+          ctx.lineTo(curX, curY + 7);
+          ctx.lineTo(curX + 5, curY + 5);
+          ctx.closePath();
+          ctx.fill();
+
+          // Panel inferior KDE Plasma
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+          ctx.fillRect(mx, my + mh - 10, mw, 10);
+          ctx.fillStyle = '#00d4aa';
+          ctx.fillRect(mx + 4, my + mh - 8, 6, 6);
+          const dockCols = ['#38bdf8', '#facc15', '#f43f5e', '#a855f7'];
+          for (let i = 0; i < 4; i++) {
+            ctx.fillStyle = dockCols[i];
+            ctx.fillRect(mx + 15 + i * 9, my + mh - 7.5, 5, 5);
+          }
+        }
+        ctx.restore();
+
+        // 4. Luz RGB de teclado y mouse
+        if (pc.on) {
+          ctx.save();
+          ctx.translate(278, 454);
+          const kbHue = (pc.rgbPhase * 80) % 360;
+          ctx.fillStyle = `hsl(${kbHue}, 95%, 60%)`;
+          ctx.fillRect(-32, -6.5, 64, 2);
+          ctx.fillStyle = '#00d4aa';
+          ctx.fillRect(49, -6, 4, 2);
+          ctx.restore();
+        }
+
+        // 5. Teléfono en el escritorio
+        ctx.save();
+        const vibeX = ph.ringing ? Math.sin(time * 55) * 2.5 : 0;
+        ctx.translate(ph.x + vibeX, ph.y - 3);
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+        ctx.fillRect(-11, -3, 22, 4);
+        ctx.strokeRect(-11, -3, 22, 4);
+        if (ph.screenOn || ph.ringing) {
+          ctx.fillStyle = ph.ringing ? '#22c55e' : '#38bdf8';
+          ctx.fillRect(-9, -4.5, 18, 2);
+        }
+        if (ph.ringing) {
+          ctx.strokeStyle = '#22c55e';
+          ctx.lineWidth = 2;
+          const rWave = 8 + ((time * 24) % 14);
+          ctx.beginPath();
+          ctx.arc(0, -6, rWave, Math.PI * 1.15, Math.PI * 1.85);
+          ctx.stroke();
+        }
+        ctx.restore();
+      },
+
+      _drawTacosDynamic(ctx, time) {
+        const tc = this.state.tacos;
+        if (tc.count <= 0) return;
+
+        ctx.save();
+        ctx.translate(tc.x, tc.y);
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+
+        for (let i = 0; i < tc.count; i++) {
+          const tx = -18 + i * 8;
+          const ty = -4 - (i % 2) * 2;
+          ctx.fillStyle = '#fde047';
+          ctx.beginPath();
+          ctx.arc(tx, ty, 7, Math.PI, 0);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#c2410c';
+          ctx.beginPath();
+          ctx.arc(tx, ty - 2, 4.5, Math.PI, 0);
+          ctx.fill();
+          ctx.fillStyle = '#22c55e';
+          ctx.fillRect(tx - 2, ty - 5, 4, 2);
+        }
+
+        if (tc.steaming) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+          ctx.lineWidth = 1.8;
+          for (let s = 0; s < 2; s++) {
+            const dy = ((time * 18 + s * 10) % 20);
+            ctx.beginPath();
+            ctx.arc(-8 + s * 10 + Math.sin(time * 4 + s) * 2, -12 - dy, 2.5, 0, Math.PI);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      },
+
+      _drawFanBlades(ctx) {
+        const f = this.state.fan;
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.scale(Math.cos(f.oscAngle * 0.4), 1);
+
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.35)';
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.arc(0, -16, 24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(0, -16);
+        ctx.rotate(f.bladeAngle);
+        ctx.fillStyle = '#38bdf8';
+        for (let b = 0; b < 3; b++) {
+          ctx.rotate((Math.PI * 2) / 3);
+          ctx.beginPath();
+          ctx.ellipse(0, -11, 4, 10, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(0, -16, 15, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      },
+
+      _drawCatMar(ctx, time) {
+        const cat = this.state.catMar;
+        const breathY = Math.sin(time * 2.6) * 0.8;
+
+        ctx.save();
+        ctx.translate(cat.x, cat.y);
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 2;
+
+        // Colita moviéndose
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(20, 0);
+        ctx.quadraticCurveTo(34, -8 + Math.sin(cat.tailPhase) * 6, 38, -16);
+        ctx.stroke();
+        ctx.strokeStyle = this.outline;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Cuerpo de Mar con respiración suave
+        ctx.fillStyle = '#fffbeb';
+        ctx.beginPath();
+        ctx.ellipse(2, -1 + breathY * 0.5, 22, 13 - breathY * 0.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Cabecita y orejas
+        ctx.beginPath();
+        ctx.arc(-14, -7 + breathY, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(-23, -14 + breathY); ctx.lineTo(-21, -25 + breathY); ctx.lineTo(-14, -17 + breathY);
+        ctx.moveTo(-13, -17 + breathY); ctx.lineTo(-7, -25 + breathY); ctx.lineTo(-5, -14 + breathY);
+        ctx.fill();
+        ctx.stroke();
+
+        const blink = cat.awake && (Math.sin(time * 1.4) > 0.985);
+        if (cat.awake && !blink) {
+          ctx.fillStyle = '#0ea5e9';
+          ctx.beginPath();
+          ctx.arc(-18, -7 + breathY, 2.5, 0, Math.PI * 2);
+          ctx.arc(-10, -7 + breathY, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = this.outline;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(-18, -7 + breathY, 2.5, 0, Math.PI);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(-10, -7 + breathY, 2.5, 0, Math.PI);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = '#fb7185';
+        ctx.beginPath();
+        ctx.arc(-14, -4 + breathY, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      },
+
+      _drawAmbientLighting(ctx, grads) {
+        if (this.state.timeOfDay !== 'night') return;
+
+        ctx.fillStyle = 'rgba(8, 12, 28, 0.34)';
+        ctx.fillRect(0, 0, 1280, 720);
+
+        if (this.state.pc.on) {
+          ctx.fillStyle = grads.pcGlow;
+          ctx.fillRect(80, 210, 380, 340);
+        }
+
+        if (this.state.tv.on) {
+          ctx.fillStyle = grads.tvGlow;
+          ctx.fillRect(600, 100, 500, 420);
+        }
+      }
+    };
+
+    window.CasaGohanMap = CasaGohanMap;
+
+    // Bucle de renderizado optimizado 60 FPS (sin reallocaciones en resize ni sombras)
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    let lastMs = performance.now();
+
+    function initCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = CasaGohanMap.W * dpr;
+      canvas.height = CasaGohanMap.H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      CasaGohanMap._ensureGradients(ctx);
+      CasaGohanMap._getStaticBackground('day');
+      CasaGohanMap._getStaticBackground('night');
+    }
+    window.addEventListener('resize', initCanvas);
+    initCanvas();
+
+    function render(ms) {
+      const dt = (ms - lastMs) * 0.001;
+      lastMs = ms;
+
+      CasaGohanMap.update(dt);
+      CasaGohanMap.draw(ctx, { width: CasaGohanMap.W, height: CasaGohanMap.H });
+
+      requestAnimationFrame(render);
+    }
+    window.onload = () => requestAnimationFrame(render);
+  </script>
+</body>
+</html>
